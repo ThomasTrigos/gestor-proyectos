@@ -38,8 +38,12 @@ def obtener_conexion_email(config_especifica=None):
 
 
 def enviar_email_tarea(tarea, ics_content=None):
+    import uuid
     asunto = f"Nueva tarea asignada: {tarea.titulo}"
-    token = getattr(tarea, 'token_confirmacion', None) or (tarea.asignado_a.token_confirmacion if tarea.asignado_a else '')
+    if not getattr(tarea, 'token_confirmacion', None):
+        tarea.token_confirmacion = uuid.uuid4()
+        tarea.save(update_fields=['token_confirmacion'])
+    token = tarea.token_confirmacion
     url_confirmacion = f"{settings.FRONTEND_URL}/tareas/{tarea.id}/confirmar?token={token}"
     
     nombre_seguro = escape(tarea.asignado_a.nombre) if tarea.asignado_a else 'Estimado/a'

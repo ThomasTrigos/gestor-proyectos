@@ -13,6 +13,7 @@ load_dotenv(BASE_DIR / '.env')
 load_dotenv()
 
 SECRET_KEY = os.getenv('SECRET_KEY', 'django-insecure-default-key')
+EMAIL_ENCRYPTION_KEY = os.getenv('EMAIL_ENCRYPTION_KEY', '').strip()
 DEBUG = os.getenv('DEBUG', 'False').lower() in ('true', '1')
 
 if not DEBUG and (not SECRET_KEY or SECRET_KEY == 'django-insecure-default-key'):
@@ -91,8 +92,17 @@ TEMPLATES = [
 
 WSGI_APPLICATION = 'config.wsgi.application'
 
+import sys
+
 database_url = os.getenv('DATABASE_URL', '').strip('\'" ')
-if database_url:
+if 'test' in sys.argv and not os.getenv('TEST_WITH_POSTGRES'):
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.sqlite3',
+            'NAME': BASE_DIR / 'test_db.sqlite3',
+        }
+    }
+elif database_url:
     DATABASES = {
         'default': dj_database_url.config(
             default=database_url,
@@ -169,6 +179,7 @@ REST_FRAMEWORK = {
         'auth_login': '5/min',
         'auth_login_identificador': '5/min',
         'invitaciones_publicas': '10/min',
+        'ia_analisis': '15/min',
     },
 }
 
@@ -197,34 +208,44 @@ SIMPLE_JWT = {
     'UPDATE_LAST_LOGIN': True,
 }
 
+FRONTEND_URL = os.getenv('FRONTEND_URL', 'http://localhost:5173').strip().rstrip('/')
+
 # CORS Configuration
 CORS_ALLOW_CREDENTIALS = True
 CORS_ALLOW_ALL_ORIGINS = DEBUG
 
 cors_env = os.getenv('CORS_ALLOWED_ORIGINS', '')
-CORS_ALLOWED_ORIGINS = [url.strip() for url in cors_env.split(',') if url.strip()]
+CORS_ALLOWED_ORIGINS = [url.strip().rstrip('/') for url in cors_env.split(',') if url.strip()]
 if not CORS_ALLOWED_ORIGINS:
-    CORS_ALLOWED_ORIGINS = [
-        'http://localhost:5173',
-        'http://127.0.0.1:5173',
-    ]
+    if DEBUG:
+        CORS_ALLOWED_ORIGINS = [
+            'http://localhost:5173',
+            'http://127.0.0.1:5173',
+        ]
+    else:
+        CORS_ALLOWED_ORIGINS = [
+            'https://gestor-proyectos-frontend-3fjm.onrender.com',
+        ]
 
-# Permitir dinámicamente cualquier subdominio seguro de Cloudflare Tunnel y Render
-CORS_ALLOWED_ORIGIN_REGEXES = [
-    r"^https://[a-zA-Z0-9\-]+\.trycloudflare\.com$",
-    r"^https://[a-zA-Z0-9\-]+\.onrender\.com$",
-]
+if FRONTEND_URL and FRONTEND_URL not in CORS_ALLOWED_ORIGINS:
+    CORS_ALLOWED_ORIGINS.append(FRONTEND_URL)
+
+# Solo habilitar comodines de túneles temporales en modo desarrollo o si se autoriza explícitamente
+ALLOW_TUNNEL_ORIGINS = os.getenv('ALLOW_TUNNEL_ORIGINS', 'False').lower() in ('true', '1')
+if DEBUG or ALLOW_TUNNEL_ORIGINS:
+    CORS_ALLOWED_ORIGIN_REGEXES = [
+        r"^https://[a-zA-Z0-9\-]+\.trycloudflare\.com$",
+    ]
+else:
+    CORS_ALLOWED_ORIGIN_REGEXES = []
 
 csrf_trusted_env = os.getenv('CSRF_TRUSTED_ORIGINS', '')
 if csrf_trusted_env:
-    CSRF_TRUSTED_ORIGINS = [url.strip() for url in csrf_trusted_env.split(',') if url.strip()]
+    CSRF_TRUSTED_ORIGINS = [url.strip().rstrip('/') for url in csrf_trusted_env.split(',') if url.strip()]
 else:
-    CSRF_TRUSTED_ORIGINS = [
-        'http://localhost:5173',
-        'http://127.0.0.1:5173',
-        'https://*.onrender.com',
-        'https://*.trycloudflare.com',
-    ]
+    CSRF_TRUSTED_ORIGINS = list(CORS_ALLOWED_ORIGINS)
+    if DEBUG or ALLOW_TUNNEL_ORIGINS:
+        CSRF_TRUSTED_ORIGINS.append('https://*.trycloudflare.com')
 
 # Cabeceras HTTP de Seguridad
 X_FRAME_OPTIONS = 'DENY'
@@ -239,6 +260,5 @@ if not DEBUG:
     SECURE_HSTS_INCLUDE_SUBDOMAINS = True
     SECURE_HSTS_PRELOAD = True
 
-FRONTEND_URL = os.getenv('FRONTEND_URL', 'http://localhost:5173')
 DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', 'noreply@gestorproyectos.com')
 EMAIL_BACKEND = os.getenv('EMAIL_BACKEND', 'django.core.mail.backends.console.EmailBackend' if DEBUG else 'django.core.mail.backends.smtp.EmailBackend')

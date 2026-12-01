@@ -25,9 +25,60 @@ class AdjuntoViewSet(viewsets.ModelViewSet):
     serializer_class = AdjuntoSerializer
     permission_classes = [IsAuthenticated]
 
+    def get_queryset(self):
+        qs = super().get_queryset()
+        user = self.request.user
+        if not user or not user.is_authenticated:
+            return qs.none()
+        if user.is_superuser or user.is_staff:
+            return qs
+
+        personal = getattr(user, 'personal', None)
+        if not personal:
+            return qs.none()
+        if personal.rol in ['RRHH', 'GERENTE']:
+            return qs
+
+        proy_ids = list(
+            Proyecto.objects.filter(
+                Q(lider_proyecto=personal) | Q(equipo_asignaciones__personal=personal)
+            ).values_list('id', flat=True)
+        )
+        tarea_ids = list(
+            Tarea.objects.filter(
+                Q(asignado_a=personal) | Q(proyecto_id__in=proy_ids)
+            ).values_list('id', flat=True)
+        )
+        reunion_ids = list(
+            Reunion.objects.filter(
+                Q(participantes_internos__personal=personal) | Q(proyecto_id__in=proy_ids)
+            ).values_list('id', flat=True)
+        )
+        allowed_object_ids = set(proy_ids) | set(tarea_ids) | set(reunion_ids)
+
+        return qs.filter(Q(subido_por=personal) | Q(object_id__in=allowed_object_ids))
+
+    def _verificar_propiedad_o_admin(self, instance):
+        from rest_framework.exceptions import PermissionDenied
+        user = self.request.user
+        if user.is_superuser or user.is_staff:
+            return
+        personal = getattr(user, 'personal', None)
+        if personal and (personal.rol in ['RRHH', 'GERENTE'] or instance.subido_por_id == personal.id):
+            return
+        raise PermissionDenied("No cuenta con permisos para modificar o eliminar este archivo adjunto.")
+
     def perform_create(self, serializer):
         personal = getattr(self.request.user, 'personal', None) if self.request.user.is_authenticated else None
         serializer.save(subido_por=personal)
+
+    def perform_update(self, serializer):
+        self._verificar_propiedad_o_admin(self.get_object())
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        self._verificar_propiedad_o_admin(instance)
+        instance.delete()
 
 class AuditLogViewSet(viewsets.ReadOnlyModelViewSet):
     queryset = AuditLog.objects.all().order_by('-fecha')
@@ -267,6 +318,69 @@ def metricas_resumen_general(request):
     return Response(data)
 
 
+PUERTOS_SMTP_PERMITIDOS = {25, 465, 587, 2525}
+
+
+def validar_destino_smtp_seguro(host: str, port: int):
+    """
+    Previene ataques SSRF y escaneo de puertos internos validando que el puerto
+    corresponda a SMTP estándar y que el host resuelva únicamente a IPs públicas globales.
+    """
+    import socket
+    import ipaddress
+    from django.conf import settings
+
+    host_limpio = (host or '').strip()
+    if not host_limpio:
+        raise ValueError("El servidor SMTP (host) es obligatorio.")
+
+    try:
+        puerto_int = int(port)
+    except (TypeError, ValueError):
+        raise ValueError("El puerto SMTP debe ser un número entero válido.")
+
+    if puerto_int not in PUERTOS_SMTP_PERMITIDOS:
+        raise ValueError(f"Puerto SMTP no permitido. Use uno de los puertos estándar: {sorted(PUERTOS_SMTP_PERMITIDOS)}.")
+
+    # Permitir localhost exclusivamente en entorno local de desarrollo (DEBUG=True)
+    if settings.DEBUG and host_limpio.lower() in {'localhost', '127.0.0.1'}:
+        return host_limpio, puerto_int
+
+    # Si se ingresó una IP literal, validarla directamente antes de DNS
+    try:
+        ip_obj = ipaddress.ip_address(host_limpio)
+        if not ip_obj.is_global:
+            raise ValueError("Por seguridad no se permiten direcciones IP privadas, locales o reservadas como servidor SMTP.")
+        return host_limpio, puerto_int
+    except ValueError as e:
+        if "Por seguridad" in str(e):
+            raise
+
+    # Resolver DNS y verificar todas las direcciones IP resultantes
+    try:
+        infos = socket.getaddrinfo(host_limpio, puerto_int, proto=socket.IPPROTO_TCP)
+    except socket.gaierror:
+        raise ValueError("No se pudo resolver el dominio del servidor SMTP especificado.")
+
+    if not infos:
+        raise ValueError("El dominio SMTP no devolvió direcciones válidas.")
+
+    for info in infos:
+        ip_str = info[4][0]
+        ip_obj = ipaddress.ip_address(ip_str)
+        if (
+            ip_obj.is_private
+            or ip_obj.is_loopback
+            or ip_obj.is_link_local
+            or ip_obj.is_reserved
+            or ip_obj.is_multicast
+            or ip_obj.is_unspecified
+        ):
+            raise ValueError("Por políticas anti-SSRF no se permite conectar a hosts que resuelvan a redes internas o privadas.")
+
+    return host_limpio, puerto_int
+
+
 class ConfiguracionEmailViewSet(viewsets.ModelViewSet):
     queryset = ConfiguracionEmail.objects.all().order_by('-activo', '-updated_at')
     serializer_class = ConfiguracionEmailSerializer
@@ -295,11 +409,16 @@ class ConfiguracionEmailViewSet(viewsets.ModelViewSet):
 
         config_a_probar = None
         if host and usuario and password_plano:
+            try:
+                host_seguro, puerto_seguro = validar_destino_smtp_seguro(host, request.data.get('port', 587))
+            except ValueError as ve:
+                return Response({'ok': False, 'error': str(ve)}, status=400)
+
             # Probar credenciales al vuelo sin necesidad de haber guardado previamente
             config_a_probar = ConfiguracionEmail(
                 proveedor=request.data.get('proveedor', 'GMAIL'),
-                host=host,
-                port=int(request.data.get('port', 587)),
+                host=host_seguro,
+                port=puerto_seguro,
                 usuario=usuario,
                 use_tls=bool(request.data.get('use_tls', True)),
                 use_ssl=bool(request.data.get('use_ssl', False)),
@@ -312,6 +431,12 @@ class ConfiguracionEmailViewSet(viewsets.ModelViewSet):
                 config_a_probar = ConfiguracionEmail.objects.filter(id=config_id).first()
             else:
                 config_a_probar = ConfiguracionEmail.objects.filter(activo=True).first()
+
+            if config_a_probar:
+                try:
+                    validar_destino_smtp_seguro(config_a_probar.host, config_a_probar.port)
+                except ValueError as ve:
+                    return Response({'ok': False, 'error': str(ve)}, status=400)
 
         if not config_a_probar:
             return Response({
@@ -326,10 +451,10 @@ class ConfiguracionEmailViewSet(viewsets.ModelViewSet):
                 'ok': True,
                 'mensaje': f'¡Correo de prueba enviado exitosamente a {email_destino}!'
             })
-        except Exception as e:
+        except Exception:
             return Response({
                 'ok': False,
-                'error': f'Error de conexión SMTP: {str(e)}'
+                'error': 'No fue posible establecer conexión o autenticar con el servidor SMTP. Verifique el host, puerto y credenciales.'
             }, status=400)
 
 

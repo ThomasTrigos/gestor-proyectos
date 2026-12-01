@@ -150,13 +150,10 @@ class TareaConfirmacionView(viewsets.ViewSet):
             try:
                 import uuid
                 token_uuid = uuid.UUID(token_str)
-                # Validar token unívoco de la tarea
+                # Validar únicamente el token efímero unívoco de la tarea (con fecha de expiración)
                 if tarea.token_confirmacion and tarea.token_confirmacion == token_uuid:
                     if tarea.fecha_expiracion_token and timezone.now() > tarea.fecha_expiracion_token:
                         return False, "El enlace de confirmación de esta tarea ha expirado."
-                    return True, None
-                # Compatibilidad hacia atrás: token del empleado
-                if tarea.asignado_a and tarea.asignado_a.token_confirmacion == token_uuid:
                     return True, None
             except (ValueError, TypeError):
                 return False, "Token con formato inválido."

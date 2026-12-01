@@ -17,7 +17,24 @@ from apps.core.models import Recordatorio, AuditLog
 class Command(BaseCommand):
     help = 'Limpia los datos de prueba obsoletos y genera datos iniciales actualizados y consistentes'
 
+    def add_arguments(self, parser):
+        parser.add_argument(
+            '--confirmar-produccion',
+            action='store_true',
+            help='Permite ejecutar el reseteo destructivo incluso cuando DEBUG=False.',
+        )
+
     def handle(self, *args, **options):
+        from django.conf import settings
+        if not settings.DEBUG and not options.get('confirmar_produccion'):
+            self.stdout.write(
+                self.style.WARNING(
+                    'SEGURIDAD: Ejecución de seed_data omitida porque DEBUG=False. '
+                    'Use --confirmar-produccion manualmente si realmente desea reiniciar los datos.'
+                )
+            )
+            return
+
         self.stdout.write(self.style.WARNING('Iniciando limpieza total de datos de prueba obsoletos...'))
 
         # 1. Limpieza en cascada de modelos operativos

@@ -290,3 +290,207 @@ class MetricasFinancierasTests(TestCase):
         self.assertEqual(datos_ars['total_cobrado'], 0.0)
 
 
+class OWASPSecurityHardeningTests(TestCase):
+    def setUp(self):
+        from django.contrib.contenttypes.models import ContentType
+        from apps.core.models import Adjunto
+
+        self.user_rrhh = User.objects.create_user(username='sec_rrhh', password='StrongPassword2026!')
+        self.rrhh = Personal.objects.create(
+            user=self.user_rrhh,
+            nombre='Seguridad',
+            apellido='RRHH',
+            email='sec_rrhh@empresa.com',
+            cargo='RRHH',
+            rol='RRHH',
+            fecha_ingreso='2026-01-01',
+        )
+
+        self.user_emp1 = User.objects.create_user(username='sec_emp1', password='StrongPassword2026!')
+        self.emp1 = Personal.objects.create(
+            user=self.user_emp1,
+            nombre='Empleado',
+            apellido='Uno',
+            email='emp1@empresa.com',
+            cargo='Dev',
+            rol='EMPLEADO',
+            fecha_ingreso='2026-01-01',
+        )
+
+        self.user_emp2 = User.objects.create_user(username='sec_emp2', password='StrongPassword2026!')
+        self.emp2 = Personal.objects.create(
+            user=self.user_emp2,
+            nombre='Empleado',
+            apellido='Dos',
+            email='emp2@empresa.com',
+            cargo='Dev',
+            rol='EMPLEADO',
+            fecha_ingreso='2026-01-01',
+        )
+
+        self.empresa = Empresa.objects.create(
+            razon_social='SecCorp SA',
+            nombre_comercial='SecCorp',
+            cuit='30-55443322-1',
+            direccion='Av. Seguridad 100',
+            telefono='11445566',
+            email='sec@corp.com',
+        )
+        self.proy_ajeno = Proyecto.objects.create(
+            nombre='Proyecto Confidencial',
+            descripcion='Solo RRHH y Emp1',
+            empresa=self.empresa,
+            tipo_servicio=['CONSULTORIA'],
+            lider_proyecto=self.emp1,
+        )
+
+        ct_proy = ContentType.objects.get_for_model(Proyecto)
+        self.adjunto_confidencial = Adjunto.objects.create(
+            nombre_original='contrato_confidencial.pdf',
+            enlace_externo='https://drive.google.com/file/d/confidencial',
+            content_type=ct_proy,
+            object_id=self.proy_ajeno.id,
+            subido_por=self.rrhh,
+        )
+        self.client = APIClient()
+
+    def test_health_endpoint_no_expone_usuarios_ni_host(self):
+        res = self.client.get('/api/health/')
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        self.assertEqual(body, {'status': 'ok'})
+        self.assertNotIn('database', body)
+        self.assertNotIn('users', str(body))
+
+    def test_seed_data_bloqueado_en_produccion(self):
+        from django.core.management import call_command
+        from django.test import override_settings
+
+        total_antes = User.objects.count()
+        with override_settings(DEBUG=False):
+            call_command('seed_data')
+        self.assertEqual(User.objects.count(), total_antes)
+        self.assertTrue(User.objects.filter(username='sec_rrhh').exists())
+
+    def test_adjuntos_aislamiento_bola_y_esquema_url(self):
+        from django.contrib.contenttypes.models import ContentType
+
+        # Empleado 2 (no pertenece a proy_ajeno) no debe ver ni poder borrar el adjunto confidencial
+        self.client.force_authenticate(user=self.user_emp2)
+        res_list = self.client.get('/api/adjuntos/')
+        self.assertEqual(res_list.status_code, 200)
+        resultados = res_list.data.get('results', res_list.data)
+        ids = [item['id'] for item in resultados]
+        self.assertNotIn(str(self.adjunto_confidencial.id), ids)
+
+        res_del = self.client.delete(f'/api/adjuntos/{self.adjunto_confidencial.id}/')
+        self.assertIn(res_del.status_code, (403, 404))
+
+        # Rechazar esquema peligroso en enlace_externo
+        ct_proy = ContentType.objects.get_for_model(Proyecto)
+        res_bad_scheme = self.client.post('/api/adjuntos/', {
+            'enlace_externo': 'javascript:alert(1)',
+            'content_type': ct_proy.id,
+            'object_id': str(self.proy_ajeno.id),
+        })
+        self.assertEqual(res_bad_scheme.status_code, 400)
+
+    def test_media_requiere_autenticacion(self):
+        res = self.client.get('/media/minutas_analisis/cualquier.pdf')
+        self.assertEqual(res.status_code, 401)
+
+    def test_ssrf_bloqueado_en_prueba_smtp(self):
+        from django.test import override_settings
+
+        self.client.force_authenticate(user=self.user_rrhh)
+        with override_settings(DEBUG=False):
+            # Intento a IP de metadatos cloud / loopback y puerto no SMTP
+            res_meta = self.client.post('/api/configuracion-email/probar/', {
+                'email_destino': 'sec_rrhh@empresa.com',
+                'host': '169.254.169.254',
+                'port': 587,
+                'usuario': 'user',
+                'password': 'pass',
+            })
+            self.assertEqual(res_meta.status_code, 400)
+
+            res_port = self.client.post('/api/configuracion-email/probar/', {
+                'email_destino': 'sec_rrhh@empresa.com',
+                'host': 'smtp.gmail.com',
+                'port': 6379,
+                'usuario': 'user',
+                'password': 'pass',
+            })
+            self.assertEqual(res_port.status_code, 400)
+
+    def test_limite_archivo_minuta_y_ejecutable(self):
+        import io
+        from apps.proyectos.services.nlp_analyzer import extraer_texto_de_archivo
+
+        # Binario camuflado MZ
+        fake_pdf = io.BytesIO(b'MZ\x90\x00contenido')
+        fake_pdf.name = 'minuta.pdf'
+        with self.assertRaises(ValueError):
+            extraer_texto_de_archivo(fake_pdf)
+
+        # Archivo mayor a 5 MB
+        oversize = io.BytesIO(b'A' * (5 * 1024 * 1024 + 10))
+        oversize.name = 'minuta.txt'
+        with self.assertRaises(ValueError):
+            extraer_texto_de_archivo(oversize)
+
+    def test_cambiar_password_valida_fortaleza_y_revoca_tokens(self):
+        from rest_framework_simplejwt.tokens import RefreshToken
+        from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken
+
+        refresh = RefreshToken.for_user(self.user_emp1)
+        self.client.force_authenticate(user=self.user_emp1)
+
+        # Rechazar contraseña débil / numérica
+        res_weak = self.client.post('/api/personal/cambiar_password/', {
+            'password_actual': 'StrongPassword2026!',
+            'password_nuevo': '123456',
+            'password_confirm': '123456',
+        })
+        self.assertEqual(res_weak.status_code, 400)
+
+        # Aceptar contraseña robusta y verificar revocación del RefreshToken previo
+        res_ok = self.client.post('/api/personal/cambiar_password/', {
+            'password_actual': 'StrongPassword2026!',
+            'password_nuevo': 'NuevaClaveRobusta2026#',
+            'password_confirm': 'NuevaClaveRobusta2026#',
+        })
+        self.assertEqual(res_ok.status_code, 200)
+        self.assertTrue(BlacklistedToken.objects.filter(token__jti=refresh['jti']).exists())
+
+    def test_audit_log_captura_ip_y_redacta_secretos(self):
+        from apps.core.models import AuditLog
+
+        # Intento fallido de login debe auditarse con IP
+        res_fail = self.client.post(
+            '/api/auth/login/',
+            {'identificador': 'sec_emp1', 'password': 'WrongPassword!'},
+            HTTP_X_FORWARDED_FOR='203.0.113.45',
+        )
+        self.assertEqual(res_fail.status_code, 401)
+        log_fail = AuditLog.objects.filter(tabla='auth_login', campo='intento_login_fallido').first()
+        self.assertIsNotNone(log_fail)
+        self.assertEqual(log_fail.ip_address, '203.0.113.45')
+
+        # Modificar ConfiguracionEmail debe redactar password_cifrado en AuditLog
+        conf = ConfiguracionEmail.objects.create(
+            proveedor='GMAIL',
+            host='smtp.gmail.com',
+            port=587,
+            usuario='audit@empresa.com',
+            password_cifrado=cifrar_texto('secreto1'),
+            activo=True,
+        )
+        conf.set_password('secreto2')
+        conf.save()
+        log_pwd = AuditLog.objects.filter(registro_id=conf.id, campo='password_cifrado').first()
+        self.assertIsNotNone(log_pwd)
+        self.assertEqual(log_pwd.valor_nuevo, '[REDACTADO]')
+
+
+

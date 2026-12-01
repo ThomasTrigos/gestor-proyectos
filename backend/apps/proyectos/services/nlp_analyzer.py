@@ -21,11 +21,19 @@ except ImportError:
     docx = None
 
 
+MAX_MINUTA_BYTES = 5 * 1024 * 1024  # 5 MB máximo de subida
+MAX_DOCX_UNCOMPRESSED_BYTES = 20 * 1024 * 1024  # 20 MB límite anti-ZIP-bomb
+EXTENSIONES_MINUTA_PERMITIDAS = {'.txt', '.md', '.pdf', '.docx'}
+
+
 def extraer_texto_de_archivo(archivo) -> str:
     """
-    Extrae texto de un archivo subido (.txt, .pdf, .docx).
+    Extrae texto de un archivo subido (.txt, .pdf, .docx) aplicando límites
+    estrictos de tamaño, extensión y descompresión segura.
     Soporta Django UploadedFile, BytesIO o ruta de archivo en disco.
     """
+    import zipfile
+
     if hasattr(archivo, 'name'):
         nombre = archivo.name.lower()
     elif isinstance(archivo, str):
@@ -33,20 +41,39 @@ def extraer_texto_de_archivo(archivo) -> str:
     else:
         nombre = "archivo.txt"
 
+    _, ext = os.path.splitext(nombre)
+    if ext and ext not in EXTENSIONES_MINUTA_PERMITIDAS:
+        raise ValueError(
+            f"Formato de archivo '{ext}' no permitido. Solo se aceptan archivos .txt, .md, .pdf o .docx."
+        )
+
+    if hasattr(archivo, 'size') and archivo.size and archivo.size > MAX_MINUTA_BYTES:
+        raise ValueError("El archivo supera el tamaño máximo permitido de 5 MB.")
+
     contenido_bytes = b""
     if hasattr(archivo, 'read'):
         pos_inicial = archivo.tell() if hasattr(archivo, 'tell') else 0
-        contenido_bytes = archivo.read()
+        contenido_bytes = archivo.read(MAX_MINUTA_BYTES + 1)
         if hasattr(archivo, 'seek'):
             archivo.seek(pos_inicial)
     elif isinstance(archivo, str):
+        if os.path.getsize(archivo) > MAX_MINUTA_BYTES:
+            raise ValueError("El archivo supera el tamaño máximo permitido de 5 MB.")
         with open(archivo, 'rb') as f:
-            contenido_bytes = f.read()
+            contenido_bytes = f.read(MAX_MINUTA_BYTES + 1)
+
+    if len(contenido_bytes) > MAX_MINUTA_BYTES:
+        raise ValueError("El archivo supera el tamaño máximo permitido de 5 MB.")
+
+    if contenido_bytes[:4].startswith(b'MZ') or contenido_bytes[:4].startswith(b'\x7fELF'):
+        raise ValueError("El archivo contiene una firma de binario ejecutable no permitida.")
 
     if nombre.endswith('.pdf'):
         if pypdf is None:
             raise ImportError("La librería 'pypdf' no está disponible en el entorno.")
         reader = pypdf.PdfReader(io.BytesIO(contenido_bytes))
+        if len(reader.pages) > 150:
+            raise ValueError("El documento PDF excede el límite de 150 páginas para análisis en línea.")
         paginas_texto = []
         for page in reader.pages:
             t = page.extract_text()
@@ -57,6 +84,10 @@ def extraer_texto_de_archivo(archivo) -> str:
     elif nombre.endswith('.docx'):
         if docx is None:
             raise ImportError("La librería 'python-docx' no está disponible en el entorno.")
+        with zipfile.ZipFile(io.BytesIO(contenido_bytes)) as zf:
+            total_descomprimido = sum(info.file_size for info in zf.infolist())
+            if total_descomprimido > MAX_DOCX_UNCOMPRESSED_BYTES:
+                raise ValueError("El archivo .docx descomprimido excede el límite de seguridad de memoria.")
         doc = docx.Document(io.BytesIO(contenido_bytes))
         parrafos = [p.text for p in doc.paragraphs if p.text.strip()]
         for table in doc.tables:

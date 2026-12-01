@@ -357,6 +357,14 @@ class ProyectoViewSet(viewsets.ModelViewSet):
         except Tarea.DoesNotExist:
             return Response({'error': 'La tarea no pertenece a este proyecto'}, status=404)
 
+        personal = getattr(request.user, 'personal', None) if request.user and request.user.is_authenticated else None
+        if not usuario_es_lider_o_admin(proyecto, request.user):
+            if not personal or tarea.asignado_a_id != personal.id:
+                return Response(
+                    {'error': 'No tienes permiso para mover tarjetas asignadas a otro integrante del equipo.'},
+                    status=status.HTTP_403_FORBIDDEN
+                )
+
         try:
             columna_dest = ColumnaKanban.objects.get(id=columna_destino_id, proyecto=proyecto)
         except ColumnaKanban.DoesNotExist:
@@ -703,8 +711,26 @@ class ProyectoViewSet(viewsets.ModelViewSet):
             'snapshots_pendientes_alerta': alertas_pendientes
         })
 
-    @action(detail=False, methods=['post'], url_path='analizar-minuta', parser_classes=[MultiPartParser, FormParser, JSONParser])
+    @action(
+        detail=False,
+        methods=['post'],
+        url_path='analizar-minuta',
+        parser_classes=[MultiPartParser, FormParser, JSONParser],
+    )
     def analizar_minuta(self, request):
+        from rest_framework.throttling import SimpleRateThrottle
+        # Limitar consumo de cuota IA por usuario (15/min)
+        ident = str(request.user.pk) if request.user and request.user.is_authenticated else 'anon'
+        from django.core.cache import cache
+        rate_key = f"throttle_ia_proy_{ident}"
+        hits = cache.get(rate_key, 0)
+        if hits >= 15:
+            return Response(
+                {'error': 'Se alcanzó el límite de análisis de minutas por minuto. Aguarde unos instantes.'},
+                status=status.HTTP_429_TOO_MANY_REQUESTS
+            )
+        cache.set(rate_key, hits + 1, timeout=60)
+
         archivo = request.FILES.get('archivo')
         texto = request.data.get('texto', '')
 

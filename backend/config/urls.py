@@ -15,40 +15,28 @@ from apps.financiacion.views import CuotaPagoViewSet
 from apps.core.views import RecordatorioViewSet, ConfiguracionEmailViewSet, ConfiguracionIAViewSet
 
 def health_check(request):
-    db_config = settings.DATABASES['default']
-    engine = db_config.get('ENGINE', '')
-    host = db_config.get('HOST', '')
-    name = db_config.get('NAME', '')
-    
     is_connected = False
-    users_list = []
-    error_msg = None
-    
     try:
         connection.ensure_connection()
         is_connected = True
-        users_list = list(User.objects.values_list('username', flat=True))
-    except Exception as e:
-        error_msg = str(e)
-        
-    return JsonResponse({
-        'status': 'ok' if (is_connected and not error_msg) else 'error',
-        'database': {
-            'engine': engine,
+    except Exception:
+        is_connected = False
+
+    status_code = 200 if is_connected else 503
+    payload = {
+        'status': 'ok' if is_connected else 'unavailable',
+    }
+
+    if getattr(request, 'user', None) and request.user.is_authenticated and request.user.is_superuser:
+        db_config = settings.DATABASES['default']
+        engine = db_config.get('ENGINE', '')
+        payload['diagnostics'] = {
             'is_postgresql': 'postgresql' in engine,
-            'host': host if 'postgresql' in engine else 'local',
-            'name': str(name),
             'connected': is_connected,
-            'total_users': len(users_list),
-            'users': users_list,
-            'error': error_msg
-        },
-        'environment': {
             'debug': settings.DEBUG,
-            'database_url_configured': bool(os.getenv('DATABASE_URL')),
-            'python_version': sys.version.split()[0]
         }
-    })
+
+    return JsonResponse(payload, status=status_code)
 
 urlpatterns = [
     path('api/health/', health_check, name='health_check'),
@@ -91,8 +79,32 @@ urlpatterns = [
 
 from django.urls import re_path
 from django.views.static import serve
+from apps.personal.authentication import CookieJWTAuthentication
+from rest_framework_simplejwt.authentication import JWTAuthentication
+
+def protected_media_serve(request, path):
+    user = getattr(request, 'user', None)
+    autenticado = bool(user and user.is_authenticated)
+
+    if not autenticado:
+        for auth_cls in (CookieJWTAuthentication, JWTAuthentication):
+            try:
+                res = auth_cls().authenticate(request)
+                if res is not None:
+                    autenticado = True
+                    break
+            except Exception:
+                continue
+
+    if not autenticado:
+        return JsonResponse(
+            {'error': 'Autenticación requerida para acceder a recursos multimedia.'},
+            status=401
+        )
+
+    return serve(request, path, document_root=settings.MEDIA_ROOT)
 
 urlpatterns += [
-    re_path(r'^media/(?P<path>.*)$', serve, {'document_root': settings.MEDIA_ROOT}),
+    re_path(r'^media/(?P<path>.*)$', protected_media_serve),
 ]
 

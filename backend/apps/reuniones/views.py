@@ -100,8 +100,23 @@ class ReunionViewSet(viewsets.ModelViewSet):
         from apps.proyectos.services.nlp_analyzer import obtener_estado_configuracion_ia
         return Response(obtener_estado_configuracion_ia())
 
+    def _verificar_cuota_ia(self, request):
+        from django.core.cache import cache
+        ident = str(request.user.pk) if request.user and request.user.is_authenticated else 'anon'
+        rate_key = f"throttle_ia_reun_{ident}"
+        hits = cache.get(rate_key, 0)
+        if hits >= 15:
+            return False
+        cache.set(rate_key, hits + 1, timeout=60)
+        return True
+
     @action(detail=False, methods=['post'], url_path='analizar-transcripcion', parser_classes=[MultiPartParser, FormParser, JSONParser])
     def analizar_transcripcion(self, request):
+        if not self._verificar_cuota_ia(request):
+            return Response(
+                {'error': 'Se alcanzó el límite de análisis con IA por minuto. Intente nuevamente en unos segundos.'},
+                status=status.HTTP_429_TOO_MANY_REQUESTS
+            )
         archivo = request.FILES.get('archivo')
         texto = request.data.get('texto', '')
 
@@ -126,6 +141,11 @@ class ReunionViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=['post'], url_path='analizar-acta')
     def analizar_acta(self, request, pk=None):
+        if not self._verificar_cuota_ia(request):
+            return Response(
+                {'error': 'Se alcanzó el límite de análisis con IA por minuto. Intente nuevamente en unos segundos.'},
+                status=status.HTTP_429_TOO_MANY_REQUESTS
+            )
         reunion = self.get_object()
         if not reunion.acta or not reunion.acta.strip():
             return Response({'error': 'Esta reunión no cuenta con texto en su acta para analizar.'}, status=status.HTTP_400_BAD_REQUEST)

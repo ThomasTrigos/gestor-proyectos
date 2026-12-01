@@ -60,6 +60,12 @@ class AdjuntoSerializer(serializers.ModelSerializer):
                 attrs['tipo_mime'] = archivo.content_type
 
         elif enlace_externo:
+            enlace_limpio = enlace_externo.strip()
+            if not (enlace_limpio.startswith('https://') or enlace_limpio.startswith('http://')):
+                raise serializers.ValidationError({
+                    "enlace_externo": "El enlace externo debe comenzar estrictamente con https:// o http://."
+                })
+            attrs['enlace_externo'] = enlace_limpio
             if not attrs.get('nombre_original'):
                 attrs['nombre_original'] = 'Enlace a Google Drive / Almacenamiento Externo'
             attrs['tamanio'] = 0
@@ -133,6 +139,18 @@ class ConfiguracionEmailSerializer(serializers.ModelSerializer):
 
     def get_tiene_password(self, obj) -> bool:
         return bool(obj.password_cifrado)
+
+    def validate(self, attrs):
+        from .views import validar_destino_smtp_seguro
+        host = attrs.get('host', getattr(self.instance, 'host', 'smtp.gmail.com'))
+        port = attrs.get('port', getattr(self.instance, 'port', 587))
+        try:
+            host_seguro, puerto_seguro = validar_destino_smtp_seguro(host, port)
+            attrs['host'] = host_seguro
+            attrs['port'] = puerto_seguro
+        except ValueError as ve:
+            raise serializers.ValidationError({'host': str(ve)})
+        return attrs
 
     def create(self, validated_data):
         password_plano = validated_data.pop('password', '')

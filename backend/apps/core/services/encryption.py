@@ -1,30 +1,39 @@
 import base64
 import hashlib
 from django.conf import settings
-from cryptography.fernet import Fernet
+from cryptography.fernet import Fernet, MultiFernet
 
 
-def _obtener_clave_fernet() -> bytes:
+def _derivar_clave_fernet(secreto_str: str) -> bytes:
     """
-    Obtiene una clave válida de 32 bytes en formato base64 para Fernet.
-    Utiliza EMAIL_ENCRYPTION_KEY si existe, o deriva una clave determinista
-    a partir del SECRET_KEY de Django usando SHA-256.
+    Convierte una cadena arbitraria en una clave válida de 32 bytes urlsafe-base64 para Fernet.
+    Si ya es una clave Fernet base64 válida, la conserva directamente.
     """
-    clave_personalizada = getattr(settings, 'EMAIL_ENCRYPTION_KEY', None)
-    if clave_personalizada:
-        if isinstance(clave_personalizada, str):
-            clave_personalizada = clave_personalizada.encode('utf-8')
-        try:
-            # Si ya es un token base64 válido para Fernet
-            Fernet(clave_personalizada)
-            return clave_personalizada
-        except Exception:
-            pass
+    raw = secreto_str.encode('utf-8')
+    try:
+        Fernet(raw)
+        return raw
+    except Exception:
+        digest = hashlib.sha256(raw).digest()
+        return base64.urlsafe_b64encode(digest)
 
-    # Derivar clave determinista a partir de SECRET_KEY
-    secreto = getattr(settings, 'SECRET_KEY', 'default-gestor-proyectos-secret-key').encode('utf-8')
-    hash_sha256 = hashlib.sha256(secreto).digest()
-    return base64.urlsafe_b64encode(hash_sha256)
+
+def _obtener_multi_fernet() -> MultiFernet:
+    """
+    Construye una instancia MultiFernet donde EMAIL_ENCRYPTION_KEY (si está configurada)
+    actúa como clave primaria de cifrado y SECRET_KEY permanece como clave de respaldo
+    para descifrar secretos previos sin pérdida de datos ante rotaciones.
+    """
+    claves = []
+    clave_dedicada = getattr(settings, 'EMAIL_ENCRYPTION_KEY', None)
+    if clave_dedicada and str(clave_dedicada).strip():
+        claves.append(Fernet(_derivar_clave_fernet(str(clave_dedicada).strip())))
+
+    secreto_django = getattr(settings, 'SECRET_KEY', 'default-gestor-proyectos-secret-key')
+    clave_respaldo = _derivar_clave_fernet(str(secreto_django))
+    claves.append(Fernet(clave_respaldo))
+
+    return MultiFernet(claves)
 
 
 def cifrar_texto(texto: str) -> str:
@@ -34,23 +43,21 @@ def cifrar_texto(texto: str) -> str:
     """
     if not texto:
         return ""
-    clave = _obtener_clave_fernet()
-    f = Fernet(clave)
-    cifrado_bytes = f.encrypt(texto.encode('utf-8'))
+    mf = _obtener_multi_fernet()
+    cifrado_bytes = mf.encrypt(texto.encode('utf-8'))
     return cifrado_bytes.decode('ascii')
 
 
 def descifrar_texto(texto_cifrado: str) -> str:
     """
-    Descifra un texto cifrado con Fernet devolviendo el texto plano original.
+    Descifra un texto cifrado con Fernet (probando clave dedicada y respaldo).
     Si ocurre un error o el texto está vacío, devuelve cadena vacía.
     """
     if not texto_cifrado:
         return ""
     try:
-        clave = _obtener_clave_fernet()
-        f = Fernet(clave)
-        descifrado_bytes = f.decrypt(texto_cifrado.encode('ascii'))
+        mf = _obtener_multi_fernet()
+        descifrado_bytes = mf.decrypt(texto_cifrado.encode('ascii'))
         return descifrado_bytes.decode('utf-8')
-    except Exception as e:
+    except Exception:
         return ""

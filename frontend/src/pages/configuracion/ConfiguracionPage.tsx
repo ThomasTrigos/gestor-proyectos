@@ -169,10 +169,10 @@ export default function ConfiguracionPage() {
       return;
     }
 
-    if (passwordNuevo.length < 6) {
+    if (passwordNuevo.length < 8) {
       setMensajePassword({
         tipo: 'error',
-        texto: 'La nueva contraseña debe tener al menos 6 caracteres por seguridad.',
+        texto: 'La nueva contraseña debe tener al menos 8 caracteres por seguridad.',
       });
       return;
     }

@@ -15,9 +15,9 @@ python manage.py migrate
 echo "==> Asegurando tabla de cache persistente..."
 python manage.py createcachetable django_cache_table || true
 
-if [ "$RUN_SEED_DATA" = "true" ] || [ "$RUN_SEED_DATA" = "1" ]; then
-    echo "==> Poblando datos iniciales de prueba (seed_data)..."
-    python manage.py seed_data
+if [ "$RUN_SEED_DATA" = "force" ]; then
+    echo "==> Poblando datos iniciales de prueba (modo forzado explícito)..."
+    python manage.py seed_data --confirmar-produccion
 fi
 
 echo "==> Build finalizado exitosamente."

@@ -18,10 +18,16 @@ services:
         generateValue: true
       - key: DATABASE_URL
         sync: false # Pega aquí la cadena de conexión de Neon.tech (postgresql://...)
+      - key: EMAIL_ENCRYPTION_KEY
+        generateValue: true
       - key: RUN_SEED_DATA
-        value: "true" # Si es "true", puebla automáticamente los usuarios y proyectos en el primer despliegue
+        value: "false" # Desactivado en producción para proteger la integridad de los datos
+      - key: FRONTEND_URL
+        value: "https://gestor-proyectos-frontend-3fjm.onrender.com"
+      - key: CORS_ALLOWED_ORIGINS
+        value: "https://gestor-proyectos-frontend-3fjm.onrender.com"
       - key: ALLOWED_HOSTS
-        value: ".onrender.com,localhost,127.0.0.1"
+        value: "gestor-proyectos-backend-gs00.onrender.com,localhost,127.0.0.1"
 
   # --------------------------------------------------------------------------
   # 2. Frontend Static Site (React Vite SPA)

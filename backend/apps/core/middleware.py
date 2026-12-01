@@ -1,10 +1,28 @@
+import ipaddress
 import threading
 from django.conf import settings
 
 _thread_locals = threading.local()
 
+
+def _extraer_ip_segura(request):
+    xff = request.META.get('HTTP_X_FORWARDED_FOR', '')
+    candidato = xff.split(',')[0].strip() if xff else request.META.get('REMOTE_ADDR', '')
+    if not candidato:
+        return None
+    try:
+        return str(ipaddress.ip_address(candidato))
+    except ValueError:
+        return None
+
+
 def get_current_user():
     return getattr(_thread_locals, 'user', None)
+
+
+def get_current_ip():
+    return getattr(_thread_locals, 'ip_address', None)
+
 
 class CurrentUserMiddleware:
     def __init__(self, get_response):
@@ -12,8 +30,13 @@ class CurrentUserMiddleware:
 
     def __call__(self, request):
         _thread_locals.user = request.user if hasattr(request, 'user') else None
-        response = self.get_response(request)
-        return response
+        _thread_locals.ip_address = _extraer_ip_segura(request)
+        try:
+            response = self.get_response(request)
+            return response
+        finally:
+            _thread_locals.user = None
+            _thread_locals.ip_address = None
 
 
 class SecurityHeadersMiddleware:
@@ -30,15 +53,16 @@ class SecurityHeadersMiddleware:
     def __call__(self, request):
         response = self.get_response(request)
 
-        # Content-Security-Policy restrictivo pero compatible con Vite, Tailwind y WebSockets
+        # Content-Security-Policy restrictivo (sin unsafe-eval en producción)
         if 'Content-Security-Policy' not in response:
+            script_src = "'self' 'unsafe-inline' 'unsafe-eval'" if settings.DEBUG else "'self' 'unsafe-inline'"
             response['Content-Security-Policy'] = (
                 "default-src 'self'; "
-                "script-src 'self' 'unsafe-inline' 'unsafe-eval'; "
+                f"script-src {script_src}; "
                 "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
                 "font-src 'self' https://fonts.gstatic.com data:; "
                 "img-src 'self' data: blob: https:; "
-                "connect-src 'self' http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:* https://*.trycloudflare.com; "
+                "connect-src 'self' http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:* https://*.trycloudflare.com https://*.onrender.com; "
                 "frame-ancestors 'none'; "
                 "object-src 'none'; "
                 "base-uri 'self';"

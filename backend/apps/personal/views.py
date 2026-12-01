@@ -48,6 +48,23 @@ class LoginView(APIView):
         ).first()
 
         if not user or not user.check_password(password):
+            try:
+                import uuid
+                from apps.core.models import AuditLog
+                from apps.core.middleware import get_current_ip
+                target_personal = getattr(user, 'personal', None) if user else None
+                reg_id = target_personal.id if target_personal else uuid.uuid5(uuid.NAMESPACE_OID, identificador.lower())
+                AuditLog.objects.create(
+                    tabla='auth_login',
+                    registro_id=reg_id,
+                    accion='MODIFICAR',
+                    campo='intento_login_fallido',
+                    valor_nuevo=identificador[:100],
+                    usuario_id=target_personal,
+                    ip_address=get_current_ip(),
+                )
+            except Exception:
+                pass
             return Response(
                 {'error': 'Credenciales inválidas. Verifique el usuario/email y la contraseña.'},
                 status=status.HTTP_401_UNAUTHORIZED
@@ -201,20 +218,51 @@ class PersonalViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        if len(password_nuevo) < 6:
-            return Response(
-                {'error': 'La nueva contraseña debe tener al menos 6 caracteres por seguridad.'},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
         if password_actual == password_nuevo:
             return Response(
                 {'error': 'La nueva contraseña debe ser diferente a la contraseña actual.'},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
+        from django.contrib.auth.password_validation import validate_password
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        try:
+            validate_password(password_nuevo, user=user)
+        except DjangoValidationError as e:
+            return Response(
+                {'error': ' '.join(e.messages)},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
         user.set_password(password_nuevo)
         user.save()
+
+        # Revocar todos los RefreshTokens previos emitidos para este usuario
+        try:
+            from rest_framework_simplejwt.token_blacklist.models import OutstandingToken, BlacklistedToken
+            for out_tok in OutstandingToken.objects.filter(user=user):
+                BlacklistedToken.objects.get_or_create(token=out_tok)
+        except Exception:
+            pass
+
+        # Registrar evento de seguridad en auditoría
+        try:
+            import uuid
+            from apps.core.models import AuditLog
+            from apps.core.middleware import get_current_ip
+            personal = getattr(user, 'personal', None)
+            AuditLog.objects.create(
+                tabla='auth_user',
+                registro_id=personal.id if personal else uuid.uuid5(uuid.NAMESPACE_OID, str(user.id)),
+                accion='MODIFICAR',
+                campo='password',
+                valor_anterior='[PROTEGIDO]',
+                valor_nuevo='[ACTUALIZADO]',
+                usuario_id=personal,
+                ip_address=get_current_ip(),
+            )
+        except Exception:
+            pass
 
         return Response({
             'ok': True,

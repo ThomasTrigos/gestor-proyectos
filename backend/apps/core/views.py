@@ -164,7 +164,10 @@ class RecordatorioViewSet(viewsets.ModelViewSet):
 @api_view(['GET'])
 @permission_classes([EsRRHHoGerente])
 def metricas_proyectos_estado(request):
-    latest_states = Proyecto.objects.annotate(
+    latest_states = Proyecto.objects.filter(
+        eliminado=False,
+        empresa__eliminado=False,
+    ).annotate(
         estado=Subquery(
             EstadoProyecto.objects.filter(proyecto=OuterRef('pk')).order_by('-fecha_cambio').values('estado')[:1]
         )
@@ -196,8 +199,8 @@ def metricas_resumen_financiero(request):
     asegurando que total_acordado y total_cobrado reflejen con total exactitud
     la realidad financiera y los porcentajes de cobro.
     """
-    monedas_fin = Financiacion.objects.filter(proyecto__eliminado=False).values_list('moneda', flat=True).distinct()
-    monedas_cuotas = CuotaPago.objects.filter(financiacion__proyecto__eliminado=False).values_list('moneda', flat=True).distinct()
+    monedas_fin = Financiacion.objects.filter(proyecto__eliminado=False, proyecto__empresa__eliminado=False).values_list('moneda', flat=True).distinct()
+    monedas_cuotas = CuotaPago.objects.filter(financiacion__proyecto__eliminado=False, financiacion__proyecto__empresa__eliminado=False).values_list('moneda', flat=True).distinct()
     monedas = set(monedas_fin).union(set(monedas_cuotas))
     if not monedas:
         monedas = {'ARS'}
@@ -208,17 +211,20 @@ def metricas_resumen_financiero(request):
     for m in monedas_ordenadas:
         total_acordado = Financiacion.objects.filter(
             moneda=m,
-            proyecto__eliminado=False
+            proyecto__eliminado=False,
+            proyecto__empresa__eliminado=False,
         ).aggregate(total=Sum('monto_total'))['total'] or Decimal('0.00')
 
         total_cobrado = CuotaPago.objects.filter(
             financiacion__proyecto__eliminado=False,
+            financiacion__proyecto__empresa__eliminado=False,
             moneda=m,
             estado='PAGADO'
         ).aggregate(total=Sum('monto'))['total'] or Decimal('0.00')
 
         total_pendiente = CuotaPago.objects.filter(
             financiacion__proyecto__eliminado=False,
+            financiacion__proyecto__empresa__eliminado=False,
             moneda=m,
             estado__in=['PENDIENTE', 'VENCIDO', 'EN_ESPERA', 'VERIFICANDOSE', 'IMPAGO']
         ).aggregate(total=Sum('monto'))['total'] or Decimal('0.00')
@@ -296,13 +302,18 @@ def metricas_proyectos_por_vencer(request):
 @api_view(['GET'])
 @permission_classes([EsRRHHoGerente])
 def metricas_resumen_general(request):
-    total_proyectos = Proyecto.objects.count()
-    total_empresas = Empresa.objects.count()
-    total_personal = Personal.objects.count()
-    tareas_pendientes = Tarea.objects.filter(estado='PENDIENTE').count()
+    proyectos_vigentes = Proyecto.objects.filter(eliminado=False, empresa__eliminado=False)
+    total_proyectos = proyectos_vigentes.count()
+    total_empresas = Empresa.objects.filter(eliminado=False).count()
+    total_personal = Personal.objects.filter(activo=True).count()
+    tareas_pendientes = Tarea.objects.filter(
+        estado='PENDIENTE',
+        proyecto__eliminado=False,
+        proyecto__empresa__eliminado=False,
+    ).count()
     
-    # Proyectos activos = aquellos cuyo ultimo estado es TRABAJANDO
-    proyectos_activos = Proyecto.objects.annotate(
+    # Proyectos activos = aquellos vigentes cuyo ultimo estado es TRABAJANDO
+    proyectos_activos = proyectos_vigentes.annotate(
         latest_estado=Subquery(
             EstadoProyecto.objects.filter(proyecto=OuterRef('pk')).order_by('-fecha_cambio').values('estado')[:1]
         )

@@ -5,6 +5,29 @@ from django.utils import timezone
 from datetime import timedelta
 
 
+def _leer_float(datos: Dict[str, Any], clave: str, defecto: float) -> float:
+    val = datos.get(clave, None)
+    if val is None or val == '':
+        return defecto
+    try:
+        num = float(val)
+        if math.isnan(num) or math.isinf(num):
+            return defecto
+        return num
+    except (TypeError, ValueError):
+        return defecto
+
+
+def _leer_int(datos: Dict[str, Any], clave: str, defecto: int) -> int:
+    val = datos.get(clave, None)
+    if val is None or val == '':
+        return defecto
+    try:
+        return int(float(val))
+    except (TypeError, ValueError):
+        return defecto
+
+
 def normalizar_escala(valor: float, min_val: float, max_val: float) -> float:
     """Normaliza un valor al intervalo [0.0, 1.0]."""
     if max_val <= min_val:
@@ -23,7 +46,7 @@ def calcular_phs_dia0(dia0_data: Dict[str, Any]) -> Dict[str, Any]:
     logit = 2.089
 
     # 1. Experiencia del PM (Predictor #1: β = -1.441 en fracaso -> efecto positivo en éxito)
-    pm_anios = float(dia0_data.get('pm_experiencia_anios', 3) or 3)
+    pm_anios = max(0.0, _leer_float(dia0_data, 'pm_experiencia_anios', 3.0))
     z_pm = (pm_anios - 3.0) / 3.0  # Centrado en 3 años
     logit += min(1.5, max(-1.0, z_pm * 0.45))
 
@@ -48,7 +71,7 @@ def calcular_phs_dia0(dia0_data: Dict[str, Any]) -> Dict[str, Any]:
         logit -= 0.50
 
     # 4. Presupuesto base (Strang & Vajjhala β = +0.744 sobre fracaso -> mayor presupuesto = mayor riesgo estructural)
-    presupuesto = float(dia0_data.get('presupuesto_base', 0) or 0)
+    presupuesto = max(0.0, _leer_float(dia0_data, 'presupuesto_base', 0.0))
     if presupuesto > 0:
         log_presupuesto = math.log10(max(1000.0, presupuesto))
         # Centrado alrededor de $30,000 (log10 ≈ 4.5)
@@ -56,20 +79,20 @@ def calcular_phs_dia0(dia0_data: Dict[str, Any]) -> Dict[str, Any]:
         logit -= min(0.6, max(-0.4, z_presupuesto * 0.25))
 
     # 5. Recursos de conocimiento (Gemino et al.)
-    certeza = float(dia0_data.get('certeza_requerimientos', 3) or 3)  # 1 a 5
+    certeza = min(5.0, max(1.0, _leer_float(dia0_data, 'certeza_requerimientos', 3.0)))  # 1 a 5
     logit += (certeza - 3.0) * 0.18
 
-    competencia = float(dia0_data.get('competencia_equipo_pct', 75.0) or 75.0)  # 0 a 100
+    competencia = min(100.0, max(0.0, _leer_float(dia0_data, 'competencia_equipo_pct', 75.0)))  # 0 a 100
     logit += ((competencia - 75.0) / 25.0) * 0.25
 
-    sponsor = float(dia0_data.get('conocimiento_sponsor', 2) or 2)  # 1 a 3
+    sponsor = min(3.0, max(1.0, _leer_float(dia0_data, 'conocimiento_sponsor', 2.0)))  # 1 a 3
     logit += (sponsor - 2.0) * 0.18
 
     # 6. Riesgo estructural (Gemino et al.)
-    complejidad = float(dia0_data.get('complejidad_tecnica', 3) or 3)  # 1 a 5
+    complejidad = min(5.0, max(1.0, _leer_float(dia0_data, 'complejidad_tecnica', 3.0)))  # 1 a 5
     logit -= (complejidad - 3.0) * 0.20
 
-    duracion = float(dia0_data.get('duracion_estimada_dias', 90) or 90)
+    duracion = max(1.0, _leer_float(dia0_data, 'duracion_estimada_dias', 90.0))
     if duracion > 180:
         logit -= 0.20
     if duracion > 365:
@@ -456,19 +479,19 @@ def calcular_phs_snapshot(
         p_0 = 0.89
         score_a_priori = 89
 
-    # 2. Métricas EVM
-    pv = float(snapshot_data.get('pv', 0.0) or 0.0)
-    ev = float(snapshot_data.get('ev', 0.0) or 0.0)
-    ac = float(snapshot_data.get('ac', 0.0) or 0.0)
-    presupuesto = float(dia0_dict.get('presupuesto_base', 0.0) or 0.0)
+    # 2. Métricas EVM (preservando ceros explícitos y acotando rangos)
+    pv = min(100.0, max(0.0, _leer_float(snapshot_data, 'pv', 0.0)))
+    ev = min(100.0, max(0.0, _leer_float(snapshot_data, 'ev', 0.0)))
+    ac = max(0.0, _leer_float(snapshot_data, 'ac', 0.0))
+    presupuesto = max(0.0, _leer_float(dia0_dict, 'presupuesto_base', 0.0))
     evm_res = calcular_metricas_evm(pv, ev, ac, presupuesto)
 
-    # 3. Métricas de Fricción
-    reuniones_reales = int(snapshot_data.get('reuniones_reales', 1) or 1)
-    reuniones_plan = int(snapshot_data.get('reuniones_planificadas', 1) or 1)
-    retraso_total = int(snapshot_data.get('dias_retraso_total', 0) or 0)
-    retraso_cliente = int(snapshot_data.get('dias_retraso_cliente', 0) or 0)
-    duracion_dias = int(dia0_dict.get('duracion_estimada_dias', 90) or 90)
+    # 3. Métricas de Fricción (preservando reuniones_reales = 0 cuando no hubo contacto)
+    reuniones_reales = max(0, _leer_int(snapshot_data, 'reuniones_reales', 1))
+    reuniones_plan = max(1, _leer_int(snapshot_data, 'reuniones_planificadas', 1))
+    retraso_total = max(0, _leer_int(snapshot_data, 'dias_retraso_total', 0))
+    retraso_cliente = min(retraso_total, max(0, _leer_int(snapshot_data, 'dias_retraso_cliente', 0)))
+    duracion_dias = max(1, _leer_int(dia0_dict, 'duracion_estimada_dias', 90))
 
     friccion_res = calcular_metricas_friccion(
         reuniones_reales=reuniones_reales,
@@ -477,20 +500,20 @@ def calcular_phs_snapshot(
         dias_retraso_cliente=retraso_cliente,
         duracion_estimada_dias=duracion_dias
     )
-    tasa_vencidas = float(snapshot_data.get('tasa_tareas_vencidas', 0.0) or 0.0)
+    tasa_vencidas = min(100.0, max(0.0, _leer_float(snapshot_data, 'tasa_tareas_vencidas', 0.0)))
 
     # 4. Índice Operativo (B1)
     i_operativo = calcular_indice_operativo(evm_res, friccion_res, tasa_vencidas)
 
-    # 5. Señales NLP (B2)
+    # 5. Señales NLP (B2 — preservando 0.0 explícito y acotando a escalas válidas)
     nlp_dict = {
-        'n4_empoderamiento': float(snapshot_data.get('n4_empoderamiento', 0.70) or 0.70),
-        'n5_claridad_hitos': float(snapshot_data.get('n5_claridad_hitos', 0.70) or 0.70),
-        'n6_participacion_cliente': float(snapshot_data.get('n6_participacion_cliente', 0.50) or 0.50),
-        'n7_tension': float(snapshot_data.get('n7_tension', 0.05) or 0.05),
-        's_cliente': float(snapshot_data.get('s_cliente', 0.20) or 0.20),
-        's_equipo': float(snapshot_data.get('s_equipo', 0.25) or 0.25),
-        'delta_s': float(snapshot_data.get('delta_s', 0.00) or 0.00)
+        'n4_empoderamiento': min(1.0, max(0.0, _leer_float(snapshot_data, 'n4_empoderamiento', 0.70))),
+        'n5_claridad_hitos': min(1.0, max(0.0, _leer_float(snapshot_data, 'n5_claridad_hitos', 0.70))),
+        'n6_participacion_cliente': min(1.0, max(0.0, _leer_float(snapshot_data, 'n6_participacion_cliente', 0.50))),
+        'n7_tension': min(1.0, max(0.0, _leer_float(snapshot_data, 'n7_tension', 0.05))),
+        's_cliente': min(1.0, max(-1.0, _leer_float(snapshot_data, 's_cliente', 0.20))),
+        's_equipo': min(1.0, max(-1.0, _leer_float(snapshot_data, 's_equipo', 0.25))),
+        'delta_s': min(2.0, max(-2.0, _leer_float(snapshot_data, 'delta_s', 0.00)))
     }
 
     # Si hay snapshot previo y no se pasó delta_s, calcularlo
@@ -562,7 +585,7 @@ def generar_sugerencias_automaticas(proyecto) -> Dict[str, Any]:
     estado_proyecto_obj = proyecto.estados.first()
     estado_proyecto_actual = estado_proyecto_obj.estado if estado_proyecto_obj else 'OPORTUNIDAD'
 
-    tareas = Tarea.objects.filter(proyecto=proyecto)
+    tareas = Tarea.objects.filter(proyecto=proyecto).exclude(estado='CANCELADA')
     total_tareas = tareas.count()
     tareas_completadas = tareas.filter(estado='COMPLETADA').count()
     tareas_vencidas = tareas.filter(fecha_limite__lt=ahora.date()).exclude(estado='COMPLETADA').count()

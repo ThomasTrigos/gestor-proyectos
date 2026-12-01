@@ -70,7 +70,8 @@ class LoginView(APIView):
                 status=status.HTTP_401_UNAUTHORIZED
             )
 
-        if not user.is_active:
+        personal_check = getattr(user, 'personal', None)
+        if not user.is_active or (personal_check is not None and not personal_check.activo):
             return Response(
                 {'error': 'La cuenta se encuentra a la espera de aprobación por Recursos Humanos o ha sido desactivada.'},
                 status=status.HTTP_401_UNAUTHORIZED
@@ -187,7 +188,9 @@ class PersonalViewSet(viewsets.ModelViewSet):
     def get_permissions(self):
         if self.action in ['mi_perfil', 'cambiar_password']:
             return [IsAuthenticated()]
-        return [EsRRHHoGerente()]
+        if self.action in ['list', 'retrieve']:
+            return [EsRRHHoGerente()]
+        return [EsRRHH()]
 
     @action(detail=False, methods=['post'])
     def cambiar_password(self, request):

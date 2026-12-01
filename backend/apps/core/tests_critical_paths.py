@@ -1,0 +1,717 @@
+import io
+from datetime import timedelta
+from decimal import Decimal
+from django.test import TestCase
+from django.utils import timezone
+from django.core.cache import cache
+from django.contrib.auth.models import User
+from django.contrib.contenttypes.models import ContentType
+from django.core.files.uploadedfile import SimpleUploadedFile
+from rest_framework.test import APIClient
+
+from apps.core.models import Adjunto, Recordatorio
+from apps.empresas.models import Empresa, ContactoEmpresa
+from apps.personal.models import Personal, Invitacion
+from apps.proyectos.models import Proyecto, EstadoProyecto, ProyectoEquipo, ProyectoDia0, ProyectoSnapshot
+from apps.proyectos.views import asegurar_columnas_kanban
+from apps.proyectos.services.phs_engine import (
+    calcular_phs_dia0,
+    calcular_phs_snapshot,
+    calcular_metricas_evm,
+    generar_sugerencias_automaticas,
+)
+from apps.tareas.models import Tarea
+from apps.reuniones.models import Reunion
+from apps.financiacion.models import Financiacion, CuotaPago
+
+
+class BaseCriticalPathTestCase(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.client = APIClient()
+
+        # 1. Usuarios de los 3 roles
+        self.user_rrhh = User.objects.create_user(
+            username='cp_rrhh', email='cp_rrhh@empresa.com', password='PasswordSegura2026!'
+        )
+        self.rrhh = Personal.objects.create(
+            user=self.user_rrhh,
+            nombre='Valeria',
+            apellido='RRHH',
+            email='cp_rrhh@empresa.com',
+            cargo='Líder RRHH',
+            rol='RRHH',
+            fecha_ingreso='2025-01-10',
+        )
+
+        self.user_gerente = User.objects.create_user(
+            username='cp_gerente', email='cp_gerente@empresa.com', password='PasswordSegura2026!'
+        )
+        self.gerente = Personal.objects.create(
+            user=self.user_gerente,
+            nombre='Esteban',
+            apellido='Gerente',
+            email='cp_gerente@empresa.com',
+            cargo='Gerente Operaciones',
+            rol='GERENTE',
+            fecha_ingreso='2025-01-10',
+        )
+
+        self.user_lider = User.objects.create_user(
+            username='cp_lider', email='cp_lider@empresa.com', password='PasswordSegura2026!'
+        )
+        self.lider = Personal.objects.create(
+            user=self.user_lider,
+            nombre='Pedro',
+            apellido='Líder',
+            email='cp_lider@empresa.com',
+            cargo='Tech Lead',
+            rol='EMPLEADO',
+            fecha_ingreso='2025-02-01',
+        )
+
+        self.user_empleado = User.objects.create_user(
+            username='cp_dev', email='cp_dev@empresa.com', password='PasswordSegura2026!'
+        )
+        self.empleado = Personal.objects.create(
+            user=self.user_empleado,
+            nombre='Lucía',
+            apellido='Dev',
+            email='cp_dev@empresa.com',
+            cargo='Frontend Dev',
+            rol='EMPLEADO',
+            fecha_ingreso='2025-03-01',
+        )
+
+        self.user_externo = User.objects.create_user(
+            username='cp_externo', email='cp_externo@empresa.com', password='PasswordSegura2026!'
+        )
+        self.empleado_ajeno = Personal.objects.create(
+            user=self.user_externo,
+            nombre='Tomás',
+            apellido='Ajeno',
+            email='cp_externo@empresa.com',
+            cargo='DevOps',
+            rol='EMPLEADO',
+            fecha_ingreso='2025-03-01',
+        )
+
+        # 2. Empresa y Proyecto base
+        self.empresa = Empresa.objects.create(
+            razon_social='Tech Solutions SA',
+            nombre_comercial='TechSol',
+            cuit='30-71223344-9',
+            direccion='Av. Corrientes 1234',
+            telefono='1155667788',
+            email='contacto@techsol.com',
+        )
+        ContactoEmpresa.objects.create(
+            empresa=self.empresa,
+            nombre='Laura Cliente',
+            cargo='CTO',
+            telefono='1155667788',
+            email='laura@techsol.com',
+            es_principal=True,
+        )
+
+        self.proyecto = Proyecto.objects.create(
+            nombre='Plataforma Cloud Core',
+            descripcion='Modernización de plataforma core',
+            empresa=self.empresa,
+            tipo_servicio=['DESARROLLO'],
+            lider_proyecto=self.lider,
+            fecha_inicio_estimada=timezone.localdate() - timedelta(days=30),
+            fecha_fin_estimada=timezone.localdate() + timedelta(days=60),
+        )
+        EstadoProyecto.objects.create(
+            proyecto=self.proyecto,
+            estado='TRABAJANDO',
+            razon_cambio='Proyecto en curso',
+            cambiado_por=self.rrhh,
+        )
+        ProyectoEquipo.objects.get_or_create(proyecto=self.proyecto, personal=self.empleado, defaults={'es_lider': False})
+        asegurar_columnas_kanban(self.proyecto)
+
+
+# ==============================================================================
+# CAMINO CRÍTICO 1: PERMISOS POR ROL (RBAC MATRIZ COMPLETA)
+# ==============================================================================
+class CriticalPath1RBACTests(BaseCriticalPathTestCase):
+    def test_matriz_permisos_empleado_restringido_y_aislado(self):
+        """EMPLEADO no accede a módulos administrativos/directivos y solo ve sus recursos."""
+        self.client.force_authenticate(user=self.user_empleado)
+
+        # Bloqueos 403 en endpoints administrativos y gerenciales
+        for url in [
+            '/api/empresas/',
+            '/api/personal/',
+            '/api/invitaciones/',
+            '/api/auditoria/',
+            '/api/metricas/resumen-general/',
+            '/api/metricas/proyectos-por-estado/',
+            '/api/configuracion-email/',
+            '/api/configuracion-ia/',
+        ]:
+            res = self.client.get(url)
+            self.assertEqual(res.status_code, 403, f"EMPLEADO no debería acceder a {url}")
+
+        # EMPLEADO no puede crear ni borrar proyectos ni tareas
+        res_post_proy = self.client.post('/api/proyectos/', {
+            'nombre': 'Intento Empleado',
+            'descripcion': 'No autorizado',
+            'empresa': str(self.empresa.id),
+            'tipo_servicio': ['DESARROLLO'],
+        })
+        self.assertEqual(res_post_proy.status_code, 403)
+
+        res_post_tarea = self.client.post('/api/tareas/', {
+            'proyecto': str(self.proyecto.id),
+            'asignado_a': str(self.empleado.id),
+            'titulo': 'Tarea no autorizada',
+            'descripcion': 'Desc',
+            'prioridad': 'MEDIA',
+            'fecha_limite': str(timezone.localdate() + timedelta(days=5)),
+        })
+        self.assertEqual(res_post_tarea.status_code, 403)
+
+        # Empleado ajeno al proyecto no ve el proyecto ni puede acceder por ID directo
+        self.client.force_authenticate(user=self.user_externo)
+        res_list = self.client.get('/api/proyectos/')
+        self.assertEqual(res_list.status_code, 200)
+        resultados = res_list.data.get('results', res_list.data)
+        self.assertEqual(len(resultados), 0)
+        res_detail = self.client.get(f'/api/proyectos/{self.proyecto.id}/')
+        self.assertEqual(res_detail.status_code, 404)
+
+    def test_matriz_permisos_gerente_lectura_vs_rrhh_escritura(self):
+        """GERENTE lee empresas/personal/métricas y crea tareas/reuniones, pero solo RRHH administra altas estructurales."""
+        self.client.force_authenticate(user=self.user_gerente)
+
+        # GERENTE puede leer empresas, personal y métricas
+        self.assertEqual(self.client.get('/api/empresas/').status_code, 200)
+        self.assertEqual(self.client.get('/api/personal/').status_code, 200)
+        self.assertEqual(self.client.get('/api/metricas/resumen-general/').status_code, 200)
+
+        # GERENTE NO puede dar de alta/borrar empresas ni personal
+        res_crear_personal = self.client.post('/api/personal/', {
+            'nombre': 'Nuevo',
+            'apellido': 'Staff',
+            'email': 'nuevo@empresa.com',
+            'cargo': 'QA',
+            'rol': 'EMPLEADO',
+            'fecha_ingreso': '2026-01-01',
+        })
+        self.assertEqual(res_crear_personal.status_code, 403)
+        self.assertEqual(self.client.delete(f'/api/empresas/{self.empresa.id}/').status_code, 403)
+
+        # GERENTE SÍ puede crear tareas operativas
+        res_tarea = self.client.post('/api/tareas/', {
+            'proyecto': str(self.proyecto.id),
+            'asignado_a': str(self.empleado.id),
+            'titulo': 'Tarea creada por Gerencia',
+            'descripcion': 'Revisión técnica',
+            'prioridad': 'ALTA',
+            'fecha_limite': str(timezone.localdate() + timedelta(days=7)),
+        })
+        self.assertEqual(res_tarea.status_code, 201)
+
+    def test_kanban_empleado_no_mueve_tarjeta_de_otro_companero_pero_lider_si(self):
+        """En Kanban, un empleado común solo mueve sus propias tarjetas; el líder del proyecto puede mover cualquiera."""
+        col_pend = self.proyecto.columnas_kanban.filter(nombre='Por hacer').first()
+        col_prog = self.proyecto.columnas_kanban.filter(nombre='En Progreso').first()
+
+        tarea_lider = Tarea.objects.create(
+            proyecto=self.proyecto,
+            asignado_a=self.lider,
+            titulo='Arquitectura Base',
+            descripcion='Solo líder',
+            prioridad='ALTA',
+            columna_kanban=col_pend,
+            fecha_limite=timezone.localdate() + timedelta(days=10),
+        )
+
+        # Empleado común intenta mover tarjeta del líder -> 403
+        self.client.force_authenticate(user=self.user_empleado)
+        res_forbidden = self.client.post(f'/api/proyectos/{self.proyecto.id}/kanban/mover-tarjeta/', {
+            'tarea_id': str(tarea_lider.id),
+            'columna_destino_id': str(col_prog.id),
+            'nuevo_orden': 0,
+        })
+        self.assertEqual(res_forbidden.status_code, 403)
+
+        # El líder mueve la tarjeta -> 200 y sincroniza estado a EN_PROGRESO
+        self.client.force_authenticate(user=self.user_lider)
+        res_ok = self.client.post(f'/api/proyectos/{self.proyecto.id}/kanban/mover-tarjeta/', {
+            'tarea_id': str(tarea_lider.id),
+            'columna_destino_id': str(col_prog.id),
+            'nuevo_orden': 0,
+        })
+        self.assertEqual(res_ok.status_code, 200)
+        tarea_lider.refresh_from_db()
+        self.assertEqual(tarea_lider.estado, 'EN_PROGRESO')
+
+    def test_rrhh_no_puede_invitar_rol_gerente_ni_auto_escalarse(self):
+        """RRHH solo invita EMPLEADO y ningún usuario puede auto-modificar su propio rol."""
+        self.client.force_authenticate(user=self.user_rrhh)
+        res_inv = self.client.post('/api/invitaciones/', {
+            'nombre': 'Intento',
+            'apellido': 'Gerente',
+            'email': 'intento_gerente@empresa.com',
+            'cargo': 'Director',
+            'rol': 'GERENTE',
+        })
+        self.assertEqual(res_inv.status_code, 403)
+
+        # RRHH intenta cambiar su propio rol
+        res_self = self.client.patch(f'/api/personal/{self.rrhh.id}/', {'rol': 'GERENTE'})
+        self.assertEqual(res_self.status_code, 400)
+
+
+# ==============================================================================
+# CAMINO CRÍTICO 2: JWT, ROTACIÓN DE REFRESH, LOGOUT Y BAJA DE PERSONAL
+# ==============================================================================
+class CriticalPath2JWTRefreshTests(BaseCriticalPathTestCase):
+    def test_flujo_completo_login_refresh_rotacion_y_reuso_bloqueado(self):
+        """Al refrescar el JWT se rota el refresh token y reutilizar el token viejo falla con 401."""
+        res_login = self.client.post('/api/auth/login/', {
+            'identificador': 'cp_dev@empresa.com',
+            'password': 'PasswordSegura2026!',
+        })
+        self.assertEqual(res_login.status_code, 200)
+        access_1 = res_login.data['access']
+        refresh_1 = res_login.data['refresh']
+        self.assertIn('access_token', res_login.cookies)
+
+        # Usar access_1
+        api = APIClient()
+        api.credentials(HTTP_AUTHORIZATION=f'Bearer {access_1}')
+        self.assertEqual(api.get('/api/proyectos/').status_code, 200)
+
+        # Rotar refresh_1 -> obtiene access_2 y refresh_2
+        res_ref = self.client.post('/api/token/refresh/', {'refresh': refresh_1})
+        self.assertEqual(res_ref.status_code, 200)
+        refresh_2 = res_ref.data['refresh']
+        self.assertNotEqual(refresh_1, refresh_2)
+
+        # Reutilizar refresh_1 ya rotado debe rechazarse (BLACKLIST_AFTER_ROTATION)
+        res_reuse = self.client.post('/api/token/refresh/', {'refresh': refresh_1})
+        self.assertEqual(res_reuse.status_code, 401)
+
+    def test_logout_revoca_inmediatamente_access_y_refresh_token(self):
+        """Tras logout, tanto el access token vigente (vía caché jti) como el refresh token quedan invalidados."""
+        res_login = self.client.post('/api/auth/login/', {
+            'identificador': 'cp_gerente',
+            'password': 'PasswordSegura2026!',
+        })
+        access = res_login.data['access']
+        refresh = res_login.data['refresh']
+
+        api = APIClient()
+        api.credentials(HTTP_AUTHORIZATION=f'Bearer {access}')
+        self.assertEqual(api.get('/api/proyectos/').status_code, 200)
+
+        # Ejecutar logout
+        res_logout = api.post('/api/auth/logout/', {'refresh': refresh, 'access': access})
+        self.assertEqual(res_logout.status_code, 200)
+
+        # El mismo access token (aún dentro de sus 10 min) debe ser rechazado de inmediato
+        self.assertEqual(api.get('/api/proyectos/').status_code, 401)
+        # El refresh token tampoco puede usarse
+        self.assertEqual(self.client.post('/api/token/refresh/', {'refresh': refresh}).status_code, 401)
+
+    def test_desactivar_personal_corta_acceso_jwt_login_y_refresh(self):
+        """Si RRHH desactiva a un empleado con sesión activa, su JWT, su refresh y futuros logins se bloquean."""
+        res_login = self.client.post('/api/auth/login/', {
+            'identificador': 'cp_dev',
+            'password': 'PasswordSegura2026!',
+        })
+        access = res_login.data['access']
+        refresh = res_login.data['refresh']
+
+        # RRHH da de baja lógica al empleado (activo=False)
+        self.empleado.activo = False
+        self.empleado.save()
+        self.user_empleado.refresh_from_db()
+        self.assertFalse(self.user_empleado.is_active)
+
+        # 1. Petición con access_token previamente emitido -> 401
+        api = APIClient()
+        api.credentials(HTTP_AUTHORIZATION=f'Bearer {access}')
+        self.assertEqual(api.get('/api/proyectos/').status_code, 401)
+
+        # 2. Intento de rotar su refresh_token -> 401
+        res_refresh = self.client.post('/api/token/refresh/', {'refresh': refresh})
+        self.assertEqual(res_refresh.status_code, 401)
+
+        # 3. Nuevo intento de login -> 401
+        res_relogin = self.client.post('/api/auth/login/', {
+            'identificador': 'cp_dev',
+            'password': 'PasswordSegura2026!',
+        })
+        self.assertEqual(res_relogin.status_code, 401)
+
+
+# ==============================================================================
+# CAMINO CRÍTICO 3: AISLAMIENTO FINANCIERO ESTRICTO Y BIMONETARISMO
+# ==============================================================================
+class CriticalPath3FinancialIsolationTests(BaseCriticalPathTestCase):
+    def setUp(self):
+        super().setUp()
+        self.fin_ars = Financiacion.objects.create(
+            proyecto=self.proyecto,
+            empresa=self.empresa,
+            monto_total=Decimal('1000000.00'),
+            moneda='ARS',
+            forma_pago='PLAN_CUOTAS',
+            cantidad_cuotas=2,
+            fecha_acuerdo=timezone.localdate(),
+        )
+        self.cuota_ars_1 = CuotaPago.objects.create(
+            financiacion=self.fin_ars,
+            numero_cuota=1,
+            monto=Decimal('500000.00'),
+            moneda='ARS',
+            estado='PAGADO',
+        )
+        self.cuota_ars_2 = CuotaPago.objects.create(
+            financiacion=self.fin_ars,
+            numero_cuota=2,
+            monto=Decimal('500000.00'),
+            moneda='ARS',
+            estado='PENDIENTE',
+        )
+
+        self.fin_usd = Financiacion.objects.create(
+            proyecto=self.proyecto,
+            empresa=self.empresa,
+            monto_total=Decimal('10000.00'),
+            moneda='USD',
+            forma_pago='ENTREGABLES',
+            fecha_acuerdo=timezone.localdate(),
+        )
+        CuotaPago.objects.create(
+            financiacion=self.fin_usd,
+            tipo_pago='ENTREGABLE',
+            entregable='MVP Fase 1',
+            monto=Decimal('4000.00'),
+            moneda='USD',
+            estado='PAGADO',
+        )
+        CuotaPago.objects.create(
+            financiacion=self.fin_usd,
+            tipo_pago='ENTREGABLE',
+            entregable='Entrega Final',
+            monto=Decimal('6000.00'),
+            moneda='USD',
+            estado='EN_ESPERA',
+        )
+
+        self.dia0 = ProyectoDia0.objects.create(
+            proyecto=self.proyecto,
+            presupuesto_base=Decimal('50000.00'),
+            phs_inicial=88,
+        )
+        self.snapshot = ProyectoSnapshot.objects.create(
+            proyecto=self.proyecto,
+            numero_corte=1,
+            pv=30.0,
+            ev=30.0,
+            ac=Decimal('15000.00'),
+            phs=85,
+        )
+
+    def test_empleado_y_lider_bloqueados_en_financiacion_y_montos_redactados_en_phs(self):
+        """Ni un empleado ni un líder técnico (rol EMPLEADO) pueden ver presupuestos ni montos cobrados."""
+        for u in (self.user_empleado, self.user_lider):
+            self.client.force_authenticate(user=u)
+            self.assertEqual(self.client.get('/api/financiacion/').status_code, 403)
+            self.assertEqual(self.client.get('/api/cuotas/').status_code, 403)
+            self.assertEqual(self.client.get('/api/metricas/resumen-financiero/').status_code, 403)
+
+            # En endpoints PHS del proyecto, presupuesto_base y ac deben venir enmascarados (None)
+            res_d0 = self.client.get(f'/api/proyectos/{self.proyecto.id}/dia0/')
+            self.assertEqual(res_d0.status_code, 200)
+            self.assertIsNone(res_d0.data['presupuesto_base'])
+
+            res_sug = self.client.get(f'/api/proyectos/{self.proyecto.id}/snapshots-sugerencias/')
+            self.assertEqual(res_sug.status_code, 200)
+            self.assertIsNone(res_sug.data['ac'])
+
+            res_snaps = self.client.get(f'/api/proyectos/{self.proyecto.id}/snapshots/')
+            self.assertEqual(res_snaps.status_code, 200)
+            self.assertIsNone(res_snaps.data[0]['ac'])
+
+            res_hs = self.client.get(f'/api/proyectos/{self.proyecto.id}/health-score/')
+            self.assertEqual(res_hs.status_code, 200)
+            self.assertIsNone(res_hs.data['ultimo_snapshot']['ac'])
+            # Pero sí conserva el indicador adimensional PHS
+            self.assertEqual(res_hs.data['phs_actual'], 85)
+
+    def test_gerente_lee_montos_exactos_bimonetarios_pero_no_modifica_planes(self):
+        """GERENTE visualiza montos reales en PHS y finanzas ARS/USD sin poder crear/borrar acuerdos."""
+        self.client.force_authenticate(user=self.user_gerente)
+
+        res_d0 = self.client.get(f'/api/proyectos/{self.proyecto.id}/dia0/')
+        self.assertEqual(Decimal(str(res_d0.data['presupuesto_base'])), Decimal('50000.00'))
+
+        res_fin = self.client.get('/api/metricas/resumen-financiero/')
+        self.assertEqual(res_fin.status_code, 200)
+        por_moneda = {item['moneda']: item for item in res_fin.data}
+
+        self.assertEqual(por_moneda['ARS']['total_acordado'], 1000000.0)
+        self.assertEqual(por_moneda['ARS']['total_cobrado'], 500000.0)
+        self.assertEqual(por_moneda['ARS']['porcentaje_cobrado'], 50.0)
+
+        self.assertEqual(por_moneda['USD']['total_acordado'], 10000.0)
+        self.assertEqual(por_moneda['USD']['total_cobrado'], 4000.0)
+        self.assertEqual(por_moneda['USD']['porcentaje_cobrado'], 40.0)
+
+        # GERENTE no puede eliminar ni crear planes financieros
+        self.assertEqual(self.client.delete(f'/api/financiacion/{self.fin_ars.id}/').status_code, 403)
+        self.assertEqual(self.client.patch(f'/api/cuotas/{self.cuota_ars_2.id}/', {'estado': 'PAGADO'}).status_code, 403)
+
+
+# ==============================================================================
+# CAMINO CRÍTICO 4: BORRADO LÓGICO (PAPELERA Y CASCADAS FUNCIONALES)
+# ==============================================================================
+class CriticalPath4SoftDeleteTests(BaseCriticalPathTestCase):
+    def test_borrado_logico_empresa_oculta_cascada_y_restauracion_recupera_todo(self):
+        """Enviar una Empresa a papelera oculta sus proyectos, tareas, finanzas y métricas sin pérdida de datos."""
+        Tarea.objects.create(
+            proyecto=self.proyecto,
+            asignado_a=self.empleado,
+            titulo='Tarea Activa',
+            descripcion='Desc',
+            prioridad='ALTA',
+            estado='PENDIENTE',
+            fecha_limite=timezone.localdate() + timedelta(days=5),
+        )
+        Financiacion.objects.create(
+            proyecto=self.proyecto,
+            empresa=self.empresa,
+            monto_total=Decimal('200000.00'),
+            moneda='ARS',
+            fecha_acuerdo=timezone.localdate(),
+        )
+        reunion = Reunion.objects.create(
+            proyecto=self.proyecto,
+            titulo='Kickoff Cliente',
+            tipo_reunion='VIRTUAL',
+            fecha_hora_inicio=timezone.now() + timedelta(days=2),
+        )
+
+        self.client.force_authenticate(user=self.user_rrhh)
+
+        # Enviar Empresa a papelera
+        res_del = self.client.delete(f'/api/empresas/{self.empresa.id}/')
+        self.assertIn(res_del.status_code, (200, 204))
+        self.empresa.refresh_from_db()
+        self.assertTrue(self.empresa.eliminado)
+        self.assertEqual(self.empresa.eliminado_por, self.rrhh)
+
+        # Listados activos y métricas deben excluir las entidades dependientes de la empresa eliminada
+        self.assertEqual(len(self.client.get('/api/empresas/').data['results']), 0)
+        self.assertEqual(len(self.client.get('/api/proyectos/').data['results']), 0)
+        self.assertEqual(len(self.client.get('/api/tareas/').data['results']), 0)
+        self.assertEqual(len(self.client.get('/api/financiacion/').data['results']), 0)
+        self.assertEqual(len(self.client.get('/api/reuniones/').data['results']), 0)
+
+        res_resumen = self.client.get('/api/metricas/resumen-general/').data
+        self.assertEqual(res_resumen['total_empresas'], 0)
+        self.assertEqual(res_resumen['total_proyectos'], 0)
+        self.assertEqual(res_resumen['proyectos_activos'], 0)
+        self.assertEqual(res_resumen['tareas_pendientes'], 0)
+
+        # EMPLEADO no puede espiar ?papelera=true
+        self.client.force_authenticate(user=self.user_empleado)
+        self.assertEqual(len(self.client.get('/api/proyectos/?papelera=true').data['results']), 0)
+
+        # RRHH restaura la Empresa -> todo vuelve intacto
+        self.client.force_authenticate(user=self.user_rrhh)
+        self.assertEqual(len(self.client.get('/api/empresas/?papelera=true').data['results']), 1)
+        res_rest = self.client.post(f'/api/empresas/{self.empresa.id}/restaurar/')
+        self.assertEqual(res_rest.status_code, 200)
+
+        self.assertEqual(len(self.client.get('/api/empresas/').data['results']), 1)
+        self.assertEqual(len(self.client.get('/api/proyectos/').data['results']), 1)
+        self.assertEqual(len(self.client.get('/api/tareas/').data['results']), 1)
+        self.assertEqual(len(self.client.get('/api/reuniones/').data['results']), 1)
+
+        # Borrado lógico y restauración individual de Reunión
+        self.client.delete(f'/api/reuniones/{reunion.id}/')
+        self.assertEqual(len(self.client.get('/api/reuniones/').data['results']), 0)
+        self.assertEqual(len(self.client.get('/api/reuniones/?papelera=true').data['results']), 1)
+        self.assertEqual(self.client.post(f'/api/reuniones/{reunion.id}/restaurar/').status_code, 200)
+        self.assertEqual(len(self.client.get('/api/reuniones/').data['results']), 1)
+
+
+# ==============================================================================
+# CAMINO CRÍTICO 5: MOTOR PHS CON CASOS BORDE MATEMÁTICOS Y DE NEGOCIO
+# ==============================================================================
+class CriticalPath5PHSEdgeCasesTests(BaseCriticalPathTestCase):
+    def test_ceros_explicitos_reuniones_y_nlp_disparan_alerta_inminente(self):
+        """reuniones_reales=0 y señales NLP en 0.0 no deben sobreescribirse por defaults y activan alerta INMINENTE."""
+        snap_crisis = calcular_phs_snapshot(self.proyecto, {
+            'pv': 50.0,
+            'ev': 15.0,
+            'ac': 60.0,
+            'reuniones_planificadas': 4,
+            'reuniones_reales': 0,        # Cero absoluto de contacto
+            'dias_retraso_total': 20,
+            'dias_retraso_cliente': 18,   # RFC = 0.90 >= 0.75
+            'n4_empoderamiento': 0.0,     # Cero autonomía
+            'n6_participacion_cliente': 0.0,
+            'n7_tension': 0.85,           # Alta tensión > 0.25
+            's_cliente': -0.9,
+            's_equipo': -0.5,
+        })
+        self.assertEqual(snap_crisis['ratio_contacto'], 0.0)
+        self.assertEqual(snap_crisis['rfc'], 0.9)
+        self.assertEqual(snap_crisis['nivel_riesgo'], 'INMINENTE')
+        self.assertGreaterEqual(snap_crisis['phs'], 1)
+        self.assertLessEqual(snap_crisis['phs'], 100)
+
+    def test_division_por_cero_y_valores_extremos_fuera_de_rango(self):
+        """PV=0, EV=0, AC=0 y escalas extremas o negativas no producen ZeroDivisionError ni salen de [1, 100]."""
+        evm_ceros = calcular_metricas_evm(pv=0.0, ev=0.0, ac=0.0, presupuesto_base=0.0)
+        self.assertEqual(evm_ceros['spi'], 1.0)
+        self.assertEqual(evm_ceros['cpi'], 1.0)
+        self.assertEqual(evm_ceros['csi'], 1.0)
+
+        dia0_extremo = calcular_phs_dia0({
+            'pm_experiencia_anios': -10,
+            'presupuesto_base': -999999,
+            'complejidad_tecnica': 999,
+            'certeza_requerimientos': -50,
+            'competencia_equipo_pct': 5000,
+            'conocimiento_sponsor': 99,
+            'duracion_estimada_dias': 0,
+        })
+        self.assertGreaterEqual(dia0_extremo['phs_inicial'], 10)
+        self.assertLessEqual(dia0_extremo['phs_inicial'], 98)
+
+    def test_tareas_canceladas_no_penalizan_vencidas_ni_bloquean_100_por_ciento_ev(self):
+        """Las tareas en estado CANCELADA se excluyen del denominador de EV y de tasa_tareas_vencidas."""
+        # Pasamos el proyecto a SEGUIMIENTO con 1 tarea completada de cada etapa y 1 tarea CANCELADA vencida
+        EstadoProyecto.objects.create(
+            proyecto=self.proyecto,
+            estado='SEGUIMIENTO',
+            razon_cambio='Paso a seguimiento',
+            cambiado_por=self.rrhh,
+        )
+        Tarea.objects.create(
+            proyecto=self.proyecto,
+            asignado_a=self.empleado,
+            titulo='T1 Oportunidad',
+            descripcion='Ok',
+            prioridad='MEDIA',
+            estado='COMPLETADA',
+            estado_proyecto='OPORTUNIDAD',
+            fecha_limite=timezone.localdate() - timedelta(days=20),
+        )
+        Tarea.objects.create(
+            proyecto=self.proyecto,
+            asignado_a=self.empleado,
+            titulo='T2 Desarrollo',
+            descripcion='Ok',
+            prioridad='ALTA',
+            estado='COMPLETADA',
+            estado_proyecto='TRABAJANDO',
+            fecha_limite=timezone.localdate() - timedelta(days=5),
+        )
+        Tarea.objects.create(
+            proyecto=self.proyecto,
+            asignado_a=self.empleado,
+            titulo='T3 Seguimiento',
+            descripcion='Ok',
+            prioridad='BAJA',
+            estado='COMPLETADA',
+            estado_proyecto='SEGUIMIENTO',
+            fecha_limite=timezone.localdate() + timedelta(days=5),
+        )
+        # Tarea cancelada con fecha límite vieja en el pasado
+        Tarea.objects.create(
+            proyecto=self.proyecto,
+            asignado_a=self.empleado,
+            titulo='Tarea Descartada',
+            descripcion='Cancelada de común acuerdo',
+            prioridad='ALTA',
+            estado='CANCELADA',
+            estado_proyecto='TRABAJANDO',
+            fecha_limite=timezone.localdate() - timedelta(days=40),
+        )
+
+        sug = generar_sugerencias_automaticas(self.proyecto)
+        self.assertEqual(sug['tasa_tareas_vencidas'], 0.0)
+        self.assertEqual(sug['ev'], 100.0)
+
+
+# ==============================================================================
+# CAMINO CRÍTICO 6: SUBIDA DE ARCHIVOS Y PROCESAMIENTO SEGURO DE DOCUMENTOS
+# ==============================================================================
+class CriticalPath6FileUploadEdgeCasesTests(BaseCriticalPathTestCase):
+    def setUp(self):
+        super().setUp()
+        self.ct_proy = ContentType.objects.get_for_model(Proyecto)
+        self.client.force_authenticate(user=self.user_rrhh)
+
+    def test_rechaza_archivo_vacio_sobrepeso_doble_extension_y_elf(self):
+        """Valida rechazo de 0 bytes, > 5 MB, doble extensión (.pdf.exe / .BAT) y binarios ELF."""
+        # 1. Archivo vacío (0 bytes)
+        vacio = SimpleUploadedFile('vacio.pdf', b'', content_type='application/pdf')
+        res_vacio = self.client.post('/api/adjuntos/', {
+            'archivo': vacio,
+            'content_type': self.ct_proy.id,
+            'object_id': str(self.proyecto.id),
+        }, format='multipart')
+        self.assertEqual(res_vacio.status_code, 400)
+
+        # 2. Doble extensión maliciosa y mayúsculas
+        doble_ext = SimpleUploadedFile('factura.pdf.EXE', b'contenido inocuo', content_type='application/pdf')
+        res_doble = self.client.post('/api/adjuntos/', {
+            'archivo': doble_ext,
+            'content_type': self.ct_proy.id,
+            'object_id': str(self.proyecto.id),
+        }, format='multipart')
+        self.assertEqual(res_doble.status_code, 400)
+
+        # 3. Cabecera binaria Linux ELF disfrazada de imagen PNG
+        elf_camuflado = SimpleUploadedFile('diagrama.png', b'\x7fELF\x02\x01\x01\x00datos', content_type='image/png')
+        res_elf = self.client.post('/api/adjuntos/', {
+            'archivo': elf_camuflado,
+            'content_type': self.ct_proy.id,
+            'object_id': str(self.proyecto.id),
+        }, format='multipart')
+        self.assertEqual(res_elf.status_code, 400)
+
+        # 4. Supera 5 MB
+        pesado = SimpleUploadedFile('grande.pdf', b'X' * (5 * 1024 * 1024 + 1), content_type='application/pdf')
+        res_pesado = self.client.post('/api/adjuntos/', {
+            'archivo': pesado,
+            'content_type': self.ct_proy.id,
+            'object_id': str(self.proyecto.id),
+        }, format='multipart')
+        self.assertEqual(res_pesado.status_code, 400)
+
+    def test_sanitiza_path_traversal_en_nombre_y_maneja_pdf_docx_corruptos_con_400(self):
+        """Sanitiza secuencias ../../ en nombre_original y devuelve 400 limpio ante PDF/DOCX corruptos."""
+        archivo_valido = SimpleUploadedFile('../../secretos/especificacion.txt', b'Alcance funcional aprobado.', content_type='text/plain')
+        res_ok = self.client.post('/api/adjuntos/', {
+            'archivo': archivo_valido,
+            'nombre_original': '../../../etc/hosts',
+            'content_type': self.ct_proy.id,
+            'object_id': str(self.proyecto.id),
+        }, format='multipart')
+        self.assertEqual(res_ok.status_code, 201)
+        self.assertEqual(res_ok.data['nombre_original'], 'hosts')
+        self.assertNotIn('..', res_ok.data['nombre_original'])
+
+        # PDF corrupto en análisis de minuta -> 400 controlado (nunca 500)
+        pdf_corrupto = SimpleUploadedFile('corrupto.pdf', b'%PDF-1.4 contenido truncado invalido', content_type='application/pdf')
+        res_pdf_bad = self.client.post('/api/proyectos/analizar-minuta/', {'archivo': pdf_corrupto}, format='multipart')
+        self.assertEqual(res_pdf_bad.status_code, 400)
+
+        # DOCX corrupto (no es un archivo ZIP válido) -> 400 controlado
+        docx_corrupto = SimpleUploadedFile('corrupto.docx', b'esto no es un zip valido', content_type='application/vnd.openxmlformats-officedocument.wordprocessingml.document')
+        res_docx_bad = self.client.post('/api/reuniones/analizar-transcripcion/', {'archivo': docx_corrupto}, format='multipart')
+        self.assertEqual(res_docx_bad.status_code, 400)

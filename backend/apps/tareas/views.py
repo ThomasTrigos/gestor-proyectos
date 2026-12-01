@@ -17,7 +17,10 @@ class TareaViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         qs = Tarea.objects.select_related(
             'proyecto__empresa', 'asignado_a', 'asignado_por', 'columna_kanban'
-        ).all().order_by('-created_at')
+        ).filter(
+            proyecto__eliminado=False,
+            proyecto__empresa__eliminado=False,
+        ).order_by('-created_at')
         user = self.request.user
         if user and user.is_authenticated:
             personal = getattr(user, 'personal', None)

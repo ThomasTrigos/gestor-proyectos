@@ -62,6 +62,9 @@ def extraer_texto_de_archivo(archivo) -> str:
         with open(archivo, 'rb') as f:
             contenido_bytes = f.read(MAX_MINUTA_BYTES + 1)
 
+    if len(contenido_bytes) == 0:
+        raise ValueError("El archivo proporcionado está vacío (0 bytes).")
+
     if len(contenido_bytes) > MAX_MINUTA_BYTES:
         raise ValueError("El archivo supera el tamaño máximo permitido de 5 MB.")
 

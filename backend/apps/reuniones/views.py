@@ -20,14 +20,20 @@ class ReunionViewSet(viewsets.ModelViewSet):
     ordering_fields = ['titulo', 'fecha_hora_inicio', 'fecha_hora_fin', 'created_at', 'updated_at']
 
     def get_queryset(self):
-        papelera = self.request.query_params.get('papelera', 'false').lower() == 'true'
+        user = self.request.user
+        personal = getattr(user, 'personal', None) if user and user.is_authenticated else None
+        es_directivo = bool(user and user.is_authenticated and (user.is_superuser or user.is_staff or (personal and personal.rol in ['RRHH', 'GERENTE'])))
+        papelera = (self.request.query_params.get('papelera', 'false').lower() == 'true') and es_directivo
         base_qs = Reunion.objects.select_related('proyecto__empresa').prefetch_related(
             'participantes_internos__personal', 'participantes_externos'
         )
         if papelera:
             qs = base_qs.filter(eliminado=True).order_by('-fecha_eliminacion')
         else:
-            qs = base_qs.filter(eliminado=False).order_by('-fecha_hora_inicio')
+            from django.db.models import Q
+            qs = base_qs.filter(eliminado=False).filter(
+                Q(proyecto__isnull=True) | Q(proyecto__eliminado=False, proyecto__empresa__eliminado=False)
+            ).order_by('-fecha_hora_inicio')
 
 
         user = self.request.user

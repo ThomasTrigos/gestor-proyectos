@@ -27,19 +27,32 @@ class AdjuntoSerializer(serializers.ModelSerializer):
             )
 
         if archivo:
+            if archivo.size <= 0:
+                raise serializers.ValidationError({
+                    "archivo": "El archivo seleccionado está vacío (0 bytes)."
+                })
+
             # Validar límite estricto de 5 MB
             if archivo.size > MAX_ADJUNTO_SIZE:
                 raise serializers.ValidationError({
                     "archivo": "El archivo supera el límite de 5 MB. Por favor cargue el archivo en Google Drive e ingrese el enlace correspondiente."
                 })
 
-            # Validar extensiones de riesgo
+            # Sanitizar nombre contra path traversal y validar extensiones de riesgo (incluyendo doble extensión)
             import os
-            ext = os.path.splitext(archivo.name)[1].lower()
-            if ext in EXTENSIONES_PROHIBIDAS:
+            nombre_seguro = os.path.basename(archivo.name or '').strip()
+            if not nombre_seguro or nombre_seguro in {'.', '..'}:
                 raise serializers.ValidationError({
-                    "archivo": f"Los archivos con extensión '{ext}' no están permitidos por políticas de seguridad."
+                    "archivo": "Nombre de archivo inválido."
                 })
+
+            partes_nombre = nombre_seguro.lower().split('.')
+            for sub_ext in partes_nombre[1:]:
+                candidata = f".{sub_ext}"
+                if candidata in EXTENSIONES_PROHIBIDAS:
+                    raise serializers.ValidationError({
+                        "archivo": f"Los archivos con extensión '{candidata}' no están permitidos por políticas de seguridad."
+                    })
 
             # Validar firmas binarias sospechosas (ejecutables camuflados con otra extensión)
             try:
@@ -54,8 +67,10 @@ class AdjuntoSerializer(serializers.ModelSerializer):
                 pass
 
             attrs['tamanio'] = archivo.size
-            if not attrs.get('nombre_original'):
-                attrs['nombre_original'] = archivo.name
+            if attrs.get('nombre_original'):
+                attrs['nombre_original'] = os.path.basename(str(attrs['nombre_original'])).strip() or nombre_seguro
+            else:
+                attrs['nombre_original'] = nombre_seguro
             if not attrs.get('tipo_mime') and hasattr(archivo, 'content_type'):
                 attrs['tipo_mime'] = archivo.content_type
 

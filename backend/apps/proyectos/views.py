@@ -70,6 +70,15 @@ def asegurar_columnas_kanban(proyecto):
             t.save(update_fields=['columna_kanban'])
 
 
+def usuario_puede_ver_finanzas(user) -> bool:
+    if not user or not user.is_authenticated:
+        return False
+    if user.is_superuser or user.is_staff:
+        return True
+    personal = getattr(user, 'personal', None)
+    return bool(personal and personal.rol in ['RRHH', 'GERENTE'])
+
+
 def usuario_es_lider_o_admin(proyecto, user) -> bool:
     if not user or not user.is_authenticated:
         return False
@@ -91,14 +100,16 @@ class ProyectoViewSet(viewsets.ModelViewSet):
     ordering_fields = ['nombre', 'fecha_inicio_estimada', 'created_at', 'updated_at']
 
     def get_queryset(self):
-        papelera = self.request.query_params.get('papelera', 'false').lower() == 'true'
+        user = self.request.user
+        es_directivo = usuario_puede_ver_finanzas(user)
+        papelera = (self.request.query_params.get('papelera', 'false').lower() == 'true') and es_directivo
         base_qs = Proyecto.objects.select_related('empresa', 'lider_proyecto').prefetch_related(
             'estados', 'equipo_asignaciones__personal'
         )
         if papelera:
             qs = base_qs.filter(eliminado=True).order_by('-fecha_eliminacion')
         else:
-            qs = base_qs.filter(eliminado=False).order_by('-created_at')
+            qs = base_qs.filter(eliminado=False, empresa__eliminado=False).order_by('-created_at')
 
 
         user = self.request.user
@@ -437,7 +448,10 @@ class ProyectoViewSet(viewsets.ModelViewSet):
         if request.method == 'GET':
             dia0 = getattr(proyecto, 'perfil_dia0', None)
             if dia0:
-                return Response(ProyectoDia0Serializer(dia0).data)
+                d_data = dict(ProyectoDia0Serializer(dia0).data)
+                if not usuario_puede_ver_finanzas(request.user):
+                    d_data['presupuesto_base'] = None
+                return Response(d_data)
 
             # Sugerencias iniciales si aún no fue guardado
             duracion_dias = 90
@@ -450,7 +464,7 @@ class ProyectoViewSet(viewsets.ModelViewSet):
                 'pm_experiencia_anios': 3,
                 'modalidad_contratacion': 'IN_HOUSE',
                 'categoria_proyecto': 'PRODUCTO_CORE',
-                'presupuesto_base': 0.00,
+                'presupuesto_base': 0.00 if usuario_puede_ver_finanzas(request.user) else None,
                 'duracion_estimada_dias': duracion_dias,
                 'esfuerzo_meses_persona': 3.0,
                 'complejidad_tecnica': 3,
@@ -488,7 +502,11 @@ class ProyectoViewSet(viewsets.ModelViewSet):
 
         if request.method == 'GET':
             qs = proyecto.snapshots.all().order_by('-fecha_corte', '-numero_corte')
-            return Response(ProyectoSnapshotSerializer(qs, many=True).data)
+            s_list = ProyectoSnapshotSerializer(qs, many=True).data
+            if not usuario_puede_ver_finanzas(request.user):
+                for item in s_list:
+                    item['ac'] = None
+            return Response(s_list)
 
         # POST: Crear nuevo snapshot periódico
         if not usuario_es_lider_o_admin(proyecto, request.user):
@@ -559,6 +577,8 @@ class ProyectoViewSet(viewsets.ModelViewSet):
     def snapshots_sugerencias(self, request, pk=None):
         proyecto = self.get_object()
         sugerencias = generar_sugerencias_automaticas(proyecto)
+        if not usuario_puede_ver_finanzas(request.user):
+            sugerencias['ac'] = None
         return Response(sugerencias)
 
     @action(detail=True, methods=['get'], url_path='health-score')
@@ -629,6 +649,10 @@ class ProyectoViewSet(viewsets.ModelViewSet):
             dias_desde_ultimo = (hoy - dia0.created_at.date()).days
             alerta_semanal = dias_desde_ultimo >= 7
 
+        ultimo_snap_data = dict(ProyectoSnapshotSerializer(ultimo_snap).data) if ultimo_snap else None
+        if ultimo_snap_data and not usuario_puede_ver_finanzas(request.user):
+            ultimo_snap_data['ac'] = None
+
         return Response({
             'phs_actual': phs_valor,
             'nivel_riesgo': nivel,
@@ -640,7 +664,7 @@ class ProyectoViewSet(viewsets.ModelViewSet):
                 'ultimo_corte': str(ultimo_snap.fecha_corte) if ultimo_snap else None,
                 'numero_ultimo_corte': ultimo_snap.numero_corte if ultimo_snap else 0
             },
-            'ultimo_snapshot': ProyectoSnapshotSerializer(ultimo_snap).data if ultimo_snap else None,
+            'ultimo_snapshot': ultimo_snap_data,
             'desglose_explicabilidad': desglose,
             'accion_recomendada': accion,
             'historico_grafico': historico

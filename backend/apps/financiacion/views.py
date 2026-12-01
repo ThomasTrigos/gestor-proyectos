@@ -27,6 +27,12 @@ class FinanciacionViewSet(viewsets.ModelViewSet):
     queryset = Financiacion.objects.all().order_by('-created_at')
     serializer_class = FinanciacionSerializer
     filterset_fields = ['empresa', 'proyecto', 'tipo_trabajo', 'forma_pago', 'moneda']
+
+    def get_queryset(self):
+        return Financiacion.objects.select_related('proyecto', 'empresa').prefetch_related('cuotas').filter(
+            proyecto__eliminado=False,
+            proyecto__empresa__eliminado=False,
+        ).order_by('-created_at')
     
     def get_permissions(self):
         if self.action in ['list', 'retrieve']:
@@ -117,6 +123,12 @@ class CuotaPagoViewSet(viewsets.ModelViewSet):
     queryset = CuotaPago.objects.all().order_by('numero_cuota')
     serializer_class = CuotaPagoSerializer
     filterset_fields = ['financiacion', 'estado']
+
+    def get_queryset(self):
+        return CuotaPago.objects.select_related('financiacion__proyecto').filter(
+            financiacion__proyecto__eliminado=False,
+            financiacion__proyecto__empresa__eliminado=False,
+        ).order_by('numero_cuota')
 
     def get_permissions(self):
         if self.action in ['list', 'retrieve']:

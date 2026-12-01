@@ -8,6 +8,33 @@ from django.urls import path, include
 from django.conf import settings
 from django.conf.urls.static import static
 from rest_framework_simplejwt.views import TokenRefreshView
+from rest_framework_simplejwt.tokens import RefreshToken as SimpleJWTRefreshToken
+
+
+class SafeTokenRefreshView(TokenRefreshView):
+    """
+    Valida que el usuario propietario del refresh token continúe activo
+    (tanto en auth_user como en su ficha de Personal) antes de rotar/emitir tokens.
+    """
+    def post(self, request, *args, **kwargs):
+        raw_refresh = request.data.get('refresh') or request.COOKIES.get('refresh_token')
+        if raw_refresh:
+            try:
+                tok = SimpleJWTRefreshToken(raw_refresh)
+                uid = tok.get('user_id')
+                u = User.objects.filter(pk=uid).select_related('personal').first()
+                if not u or not u.is_active or (getattr(u, 'personal', None) and not u.personal.activo):
+                    return JsonResponse(
+                        {'detail': 'La cuenta asociada al token ha sido desactivada.', 'code': 'user_inactive'},
+                        status=401
+                    )
+            except Exception:
+                pass
+        if 'refresh' not in request.data and raw_refresh:
+            mutable = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            mutable['refresh'] = raw_refresh
+            request._full_data = mutable
+        return super().post(request, *args, **kwargs)
 from apps.personal.views import (
     LoginView, LogoutView, InvitacionViewSet, ValidarInvitacionView, CompletarRegistroView
 )
@@ -44,7 +71,7 @@ urlpatterns = [
     path('api/auth/login/', LoginView.as_view(), name='auth_login'),
     path('api/auth/logout/', LogoutView.as_view(), name='auth_logout'),
     path('api/token/', LoginView.as_view(), name='token_obtain_pair'),
-    path('api/token/refresh/', TokenRefreshView.as_view(), name='token_refresh'),
+    path('api/token/refresh/', SafeTokenRefreshView.as_view(), name='token_refresh'),
     
     path('api/core/', include('apps.core.urls')),
     path('api/', include('apps.core.urls')),

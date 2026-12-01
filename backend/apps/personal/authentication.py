@@ -31,7 +31,12 @@ class CookieJWTAuthentication(JWTAuthentication):
         if jti and cache.get(f"revoked_access_{jti}"):
             raise AuthenticationFailed('La sesión ha sido cerrada y el token ha sido revocado.', code='token_revoked')
 
-        return self.get_user(validated_token), validated_token
+        user = self.get_user(validated_token)
+        personal = getattr(user, 'personal', None)
+        if personal is not None and not personal.activo:
+            raise AuthenticationFailed('La cuenta del personal se encuentra desactivada.', code='user_inactive')
+
+        return user, validated_token
 
 
 class TokenConfirmacionAuthentication(BaseAuthentication):

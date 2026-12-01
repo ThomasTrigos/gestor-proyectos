@@ -32,6 +32,12 @@ class Personal(models.Model):
     def __str__(self):
         return f"{self.nombre} {self.apellido} ({self.get_rol_display()})"
 
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        if self.user_id and self.user and self.user.is_active != self.activo:
+            self.user.is_active = self.activo
+            self.user.save(update_fields=['is_active'])
+
 
 def obtener_vencimiento_default():
     return timezone.now() + timedelta(hours=48)

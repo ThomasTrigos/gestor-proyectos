@@ -12,6 +12,7 @@ from rest_framework_simplejwt.tokens import RefreshToken as SimpleJWTRefreshToke
 
 
 class SafeTokenRefreshView(TokenRefreshView):
+    authentication_classes = []
     """
     Valida que el usuario propietario del refresh token continúe activo
     (tanto en auth_user como en su ficha de Personal) antes de rotar/emitir tokens.

@@ -11,8 +11,15 @@ const client = axios.create({
 
 client.interceptors.request.use(
   (config) => {
+    const url = config.url || '';
+    const esUrlPublicaAuth =
+      url.includes('/auth/login') ||
+      url.includes('/auth/logout') ||
+      url.includes('/token/refresh') ||
+      url.includes('/invitaciones/validar') ||
+      url.includes('/invitaciones/completar');
     const token = localStorage.getItem('access_token');
-    if (token) {
+    if (token && !esUrlPublicaAuth) {
       config.headers.Authorization = `Bearer ${token}`;
     }
     return config;

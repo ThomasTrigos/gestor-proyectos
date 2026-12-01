@@ -271,6 +271,19 @@ class CriticalPath1RBACTests(BaseCriticalPathTestCase):
 # CAMINO CRÍTICO 2: JWT, ROTACIÓN DE REFRESH, LOGOUT Y BAJA DE PERSONAL
 # ==============================================================================
 class CriticalPath2JWTRefreshTests(BaseCriticalPathTestCase):
+    def test_login_ignora_token_vencido_o_invalido_previo(self):
+        """Regresión: un Bearer/cookie vencido en el navegador no debe provocar 401 en el login."""
+        res = self.client.post(
+            '/api/auth/login/',
+            {'identificador': 'cp_dev', 'password': 'PasswordSegura2026!'},
+            HTTP_AUTHORIZATION='Bearer token.vencido.invalido',
+        )
+        self.assertEqual(res.status_code, 200)
+
+        self.client.cookies['access_token'] = 'cookie.vencida.invalida'
+        res2 = self.client.post('/api/auth/login/', {'identificador': 'cp_dev', 'password': 'PasswordSegura2026!'})
+        self.assertEqual(res2.status_code, 200)
+
     def test_flujo_completo_login_refresh_rotacion_y_reuso_bloqueado(self):
         """Al refrescar el JWT se rota el refresh token y reutilizar el token viejo falla con 401."""
         res_login = self.client.post('/api/auth/login/', {

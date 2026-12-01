@@ -23,6 +23,8 @@ from apps.core.services.email_service import enviar_email_invitacion
 
 
 class LoginView(APIView):
+    # Endpoint público: no debe autenticar tokens/cookies previos (un token vencido causaba 401 falso)
+    authentication_classes = []
     permission_classes = [AllowAny]
     throttle_classes = [ScopedRateThrottle, LoginIdentifierRateThrottle]
     throttle_scope = 'auth_login'
@@ -139,6 +141,7 @@ class LoginView(APIView):
 
 
 class LogoutView(APIView):
+    authentication_classes = []
     permission_classes = [AllowAny]
 
     def post(self, request):
@@ -440,6 +443,7 @@ class InvitacionViewSet(viewsets.ModelViewSet):
 
 
 class ValidarInvitacionView(APIView):
+    authentication_classes = []
     permission_classes = [AllowAny]
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = 'invitaciones_publicas'
@@ -490,6 +494,7 @@ class ValidarInvitacionView(APIView):
 
 
 class CompletarRegistroView(APIView):
+    authentication_classes = []
     permission_classes = [AllowAny]
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = 'invitaciones_publicas'

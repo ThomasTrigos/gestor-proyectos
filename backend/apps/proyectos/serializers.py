@@ -126,6 +126,20 @@ class ProyectoSerializer(serializers.ModelSerializer):
             return f"{obj.lider_proyecto.nombre} {obj.lider_proyecto.apellido}"
         return None
 
+    def to_representation(self, instance):
+        ret = super().to_representation(instance)
+        request = self.context.get('request')
+        user = getattr(request, 'user', None) if request else None
+        if user and user.is_authenticated and not (user.is_superuser or user.is_staff):
+            personal = getattr(user, 'personal', None)
+            if not personal or personal.rol not in ['RRHH', 'GERENTE']:
+                ret['estados'] = []
+                ret['phs_actual'] = None
+                ret['nivel_riesgo_actual'] = None
+                ret['tiene_perfil_dia0'] = False
+                ret['alerta_snapshot_pendiente'] = None
+        return ret
+
     def validate(self, data):
         fecha_inicio = data.get('fecha_inicio_estimada')
         fecha_fin = data.get('fecha_fin_estimada')

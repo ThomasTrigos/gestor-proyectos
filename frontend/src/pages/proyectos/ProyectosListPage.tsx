@@ -22,16 +22,18 @@ export default function ProyectosListPage() {
   const [accionLoading, setAccionLoading] = useState<string | null>(null);
   const [mensaje, setMensaje] = useState<{ tipo: 'exito' | 'error'; texto: string } | null>(null);
 
-  const endpoint = tabActiva === 'papelera' ? '/proyectos/?papelera=true' : '/proyectos/';
+  const { user } = useAuth();
+  const isRRHH = user?.rol === RolPersonal.RRHH;
+  const isManagerOrHR = isRRHH || user?.rol === RolPersonal.GERENTE;
+
+  const endpoint = tabActiva === 'papelera' && isRRHH ? '/proyectos/?papelera=true' : '/proyectos/';
   const { data, isLoading, refetch } = useApiQuery<any>(['proyectos', tabActiva], endpoint);
   const { data: finData, refetch: refetchFinData } = useApiQuery<any>(
     ['metricas-financieras-proyectos'],
-    '/core/metricas/resumen-financiero/',
+    '/metricas/resumen-financiero/',
     undefined,
-    { refetchOnMount: 'always', staleTime: 0 }
+    { enabled: isManagerOrHR, refetchOnMount: 'always', staleTime: 0 }
   );
-  const { user } = useAuth();
-  const isRRHH = user?.rol === RolPersonal.RRHH;
 
   const [searchTerm, setSearchTerm] = useState('');
   const [filtroEstado, setFiltroEstado] = useState<string>('');
@@ -203,7 +205,8 @@ export default function ProyectosListPage() {
         </div>
       )}
 
-      {/* Indicadores Visuales de Proyectos */}
+      {/* Indicadores Visuales de Proyectos (Exclusivo RRHH y Gerencia) */}
+      {isManagerOrHR && (
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         {/* Indicador 1: Estado General de Proyectos (Spans 2 cols) */}
         <div className="lg:col-span-2 bg-white p-5 rounded-xl border border-gray-200 shadow-sm flex flex-col justify-between">
@@ -384,6 +387,7 @@ export default function ProyectosListPage() {
           </div>
         </div>
       </div>
+      )}
 
       {/* Pestañas Activos vs Papelera */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-gray-200 pb-3">
@@ -418,30 +422,32 @@ export default function ProyectosListPage() {
         <TableSortControl
           value={sortCriterion}
           onChange={setSortCriterion}
-          hasEstado={true}
+          hasEstado={isManagerOrHR}
           labelAlphabetical="Nombre de Proyecto"
         />
       </div>
 
       {/* Filtros y Búsqueda */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 bg-white p-4 rounded-lg shadow-sm border">
-        <div className="sm:col-span-2">
+        <div className={isManagerOrHR ? 'sm:col-span-2' : 'sm:col-span-3'}>
           <Input
             placeholder="Buscar por nombre de proyecto o empresa..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
           />
         </div>
-        <div>
-          <Select
-            value={filtroEstado}
-            onChange={(e) => setFiltroEstado(e.target.value)}
-            options={[
-              { value: '', label: 'Todos los estados' },
-              ...Object.entries(ESTADO_PROYECTO_LABELS).map(([k, v]) => ({ value: k, label: v }))
-            ]}
-          />
-        </div>
+        {isManagerOrHR && (
+          <div>
+            <Select
+              value={filtroEstado}
+              onChange={(e) => setFiltroEstado(e.target.value)}
+              options={[
+                { value: '', label: 'Todos los estados' },
+                ...Object.entries(ESTADO_PROYECTO_LABELS).map(([k, v]) => ({ value: k, label: v }))
+              ]}
+            />
+          </div>
+        )}
       </div>
       
       {isLoading ? (
@@ -451,8 +457,7 @@ export default function ProyectosListPage() {
           headers={[
             { label: 'Proyecto', sortKey: 'alfabetico' },
             'Empresa',
-            { label: 'Estado Actual', sortKey: 'estado' },
-            'Salud (PHS)',
+            ...(isManagerOrHR ? [{ label: 'Estado Actual', sortKey: 'estado' }, 'Salud (PHS)'] : []),
             { label: 'Fecha Inicio / Registro', sortKey: 'created_at' },
             'Equipo',
             'Acciones'
@@ -489,48 +494,52 @@ export default function ProyectosListPage() {
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-700">
                     {item.empresa_razon_social || '-'}
                   </td>
-                  <td className="px-6 py-4 whitespace-nowrap">
-                    <span className={`px-2.5 py-1 rounded-full text-xs font-semibold ${ESTADO_PROYECTO_COLORS[estado]}`}>
-                      {ESTADO_PROYECTO_LABELS[estado] || estado}
-                    </span>
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap">
-                    {item.phs_actual !== undefined && item.phs_actual !== null ? (
-                      <div className="flex flex-col gap-1 items-start">
-                        <div className="flex items-center gap-1.5">
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-xs font-extrabold ${
-                              item.phs_actual >= 70
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : item.phs_actual >= 55
-                                ? 'bg-amber-100 text-amber-800'
-                                : item.phs_actual >= 35
-                                ? 'bg-orange-100 text-orange-800'
-                                : 'bg-red-100 text-red-800'
-                            }`}
-                          >
-                            {item.phs_actual} pts
-                          </span>
-                          <span className="text-[11px] font-semibold text-gray-500">
-                            {item.nivel_riesgo_actual === 'SALUDABLE'
-                              ? '🟢'
-                              : item.nivel_riesgo_actual === 'LATENTE'
-                              ? '🟡'
-                              : item.nivel_riesgo_actual === 'ACTIVO'
-                              ? '🟠'
-                              : '🔴'}
-                          </span>
-                        </div>
-                        {item.alerta_snapshot_pendiente?.requiere_snapshot && (
-                          <span className="text-[10px] font-bold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">
-                            ⚠️ Snapshot pendiente
-                          </span>
+                  {isManagerOrHR && (
+                    <>
+                      <td className="px-6 py-4 whitespace-nowrap">
+                        <span className={`px-2.5 py-1 rounded-full text-xs font-semibold ${ESTADO_PROYECTO_COLORS[estado]}`}>
+                          {ESTADO_PROYECTO_LABELS[estado] || estado}
+                        </span>
+                      </td>
+                      <td className="px-6 py-4 whitespace-nowrap">
+                        {item.phs_actual !== undefined && item.phs_actual !== null ? (
+                          <div className="flex flex-col gap-1 items-start">
+                            <div className="flex items-center gap-1.5">
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-xs font-extrabold ${
+                                  item.phs_actual >= 70
+                                    ? 'bg-emerald-100 text-emerald-800'
+                                    : item.phs_actual >= 55
+                                    ? 'bg-amber-100 text-amber-800'
+                                    : item.phs_actual >= 35
+                                    ? 'bg-orange-100 text-orange-800'
+                                    : 'bg-red-100 text-red-800'
+                                }`}
+                              >
+                                {item.phs_actual} pts
+                              </span>
+                              <span className="text-[11px] font-semibold text-gray-500">
+                                {item.nivel_riesgo_actual === 'SALUDABLE'
+                                  ? '🟢'
+                                  : item.nivel_riesgo_actual === 'LATENTE'
+                                  ? '🟡'
+                                  : item.nivel_riesgo_actual === 'ACTIVO'
+                                  ? '🟠'
+                                  : '🔴'}
+                              </span>
+                            </div>
+                            {item.alerta_snapshot_pendiente?.requiere_snapshot && (
+                              <span className="text-[10px] font-bold text-amber-700 bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">
+                                ⚠️ Snapshot pendiente
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-xs text-gray-400 italic">Sin evaluar</span>
                         )}
-                      </div>
-                    ) : (
-                      <span className="text-xs text-gray-400 italic">Sin evaluar</span>
-                    )}
-                  </td>
+                      </td>
+                    </>
+                  )}
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
                     <div>{item.fecha_inicio_estimada ? formatDate(item.fecha_inicio_estimada) : '-'}</div>
                     {item.created_at && (
@@ -584,7 +593,7 @@ export default function ProyectosListPage() {
             })
           ) : (
             <tr>
-              <td colSpan={6} className="px-6 py-8 text-center text-gray-500">
+              <td colSpan={isManagerOrHR ? 7 : 5} className="px-6 py-8 text-center text-gray-500">
                 {tabActiva === 'papelera'
                   ? 'No hay proyectos en la papelera de reciclaje.'
                   : 'No se encontraron proyectos con los filtros indicados.'}

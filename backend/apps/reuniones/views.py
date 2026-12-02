@@ -1,15 +1,38 @@
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
+from django.db.models import Q
 from django.utils import timezone
 from .models import Reunion
 from .serializers import ReunionSerializer
 from apps.personal.permissions import EsRRHH, EsRRHHoGerente
-from apps.core.services.email_service import enviar_email_reunion
+from apps.core.services.email_service import (
+    enviar_email_reunion,
+    enviar_email_modificacion_reunion,
+    obtener_personal_involucrado_reunion,
+)
 from apps.core.services.icalendar_service import generar_ics_reunion
 from apps.proyectos.services.nlp_analyzer import extraer_texto_de_archivo, diagnosticar_reunion_completa
+
+
+def _es_lider_proyecto(proyecto, personal) -> bool:
+    if not proyecto or not personal:
+        return False
+    if proyecto.lider_proyecto_id == personal.id:
+        return True
+    return proyecto.equipo_asignaciones.filter(personal=personal, es_lider=True).exists()
+
+
+def _ids_integrantes_proyecto(proyecto) -> set:
+    if not proyecto:
+        return set()
+    ids = set(proyecto.equipo_asignaciones.values_list('personal_id', flat=True))
+    if proyecto.lider_proyecto_id:
+        ids.add(proyecto.lider_proyecto_id)
+    return ids
 
 
 class ReunionViewSet(viewsets.ModelViewSet):
@@ -24,32 +47,37 @@ class ReunionViewSet(viewsets.ModelViewSet):
         personal = getattr(user, 'personal', None) if user and user.is_authenticated else None
         es_directivo = bool(user and user.is_authenticated and (user.is_superuser or user.is_staff or (personal and personal.rol in ['RRHH', 'GERENTE'])))
         papelera = (self.request.query_params.get('papelera', 'false').lower() == 'true') and es_directivo
-        base_qs = Reunion.objects.select_related('proyecto__empresa').prefetch_related(
+        base_qs = Reunion.objects.select_related('proyecto__empresa', 'creado_por').prefetch_related(
             'participantes_internos__personal', 'participantes_externos'
         )
         if papelera:
             qs = base_qs.filter(eliminado=True).order_by('-fecha_eliminacion')
         else:
-            from django.db.models import Q
             qs = base_qs.filter(eliminado=False).filter(
                 Q(proyecto__isnull=True) | Q(proyecto__eliminado=False, proyecto__empresa__eliminado=False)
             ).order_by('-fecha_hora_inicio')
 
-
-        user = self.request.user
-        if user and user.is_authenticated:
-            personal = getattr(user, 'personal', None)
-            if personal and personal.rol not in ['RRHH', 'GERENTE']:
-                from django.db.models import Q
+        if user and user.is_authenticated and not (user.is_superuser or user.is_staff):
+            if not personal:
+                return qs.none()
+            if personal.rol not in ['RRHH', 'GERENTE']:
                 qs = qs.filter(
                     Q(proyecto__equipo_asignaciones__personal=personal) |
                     Q(proyecto__lider_proyecto=personal) |
-                    Q(participantes_internos__personal=personal)
+                    Q(participantes_internos__personal=personal) |
+                    Q(creado_por=personal)
                 ).distinct()
+
+        if self.request.query_params.get('solo_pendientes') == 'true':
+            qs = qs.filter(completada=False)
         return qs
 
     def get_permissions(self):
-        if self.action in ['list', 'retrieve', 'completar', 'analizar_transcripcion', 'analizar_acta', 'estado_ia']:
+        if self.action in [
+            'list', 'retrieve', 'completar',
+            'analizar_transcripcion', 'analizar_acta', 'estado_ia',
+            'create', 'update', 'partial_update',
+        ]:
             return [IsAuthenticated()]
         return [EsRRHHoGerente()]
 
@@ -57,13 +85,13 @@ class ReunionViewSet(viewsets.ModelViewSet):
     def completar(self, request, pk=None):
         reunion = self.get_object()
         personal = getattr(request.user, 'personal', None) if request.user.is_authenticated else None
-        if personal and personal.rol not in ['RRHH', 'GERENTE']:
+        if personal and personal.rol not in ['RRHH', 'GERENTE'] and not (request.user.is_superuser or request.user.is_staff):
             es_participante = reunion.participantes_internos.filter(personal=personal).exists()
             es_del_proyecto = reunion.proyecto and (
                 reunion.proyecto.lider_proyecto_id == personal.id or
                 reunion.proyecto.equipo_asignaciones.filter(personal=personal).exists()
             )
-            if not es_participante and not es_del_proyecto:
+            if not es_participante and not es_del_proyecto and reunion.creado_por_id != personal.id:
                 return Response({'error': 'No tienes permiso para modificar esta reunión.'}, status=status.HTTP_403_FORBIDDEN)
 
         reunion.completada = not reunion.completada
@@ -96,10 +124,119 @@ class ReunionViewSet(viewsets.ModelViewSet):
         reunion.save()
         return Response({'ok': True, 'mensaje': f'Reunión "{reunion.titulo}" restaurada exitosamente.'})
 
+    def _validar_participantes_proyecto_lider(self, proyecto, internos_ids):
+        if internos_ids is None:
+            return
+        permitidos = _ids_integrantes_proyecto(proyecto)
+        for pid in internos_ids:
+            if pid not in permitidos:
+                raise PermissionDenied(
+                    "Como Líder de Proyecto solo puedes convocar integrantes involucrados en el proyecto que lideras."
+                )
+
     def perform_create(self, serializer):
-        reunion = serializer.save()
+        user = self.request.user
+        personal = getattr(user, 'personal', None) if (user and user.is_authenticated) else None
+        es_admin_o_directivo = bool(
+            user and (user.is_superuser or user.is_staff or (personal and personal.rol in ['RRHH', 'GERENTE']))
+        )
+        if not es_admin_o_directivo:
+            proyecto = serializer.validated_data.get('proyecto')
+            if not proyecto or not _es_lider_proyecto(proyecto, personal):
+                raise PermissionDenied(
+                    "Solo RRHH, Gerencia o el Líder de un proyecto pueden crear reuniones, limitándose al proyecto que lideran."
+                )
+            internos_ids = serializer.validated_data.get('participantes_internos_ids', [])
+            self._validar_participantes_proyecto_lider(proyecto, internos_ids)
+
+        reunion = serializer.save(creado_por=personal)
         ics_content = generar_ics_reunion(reunion)
         enviar_email_reunion(reunion, ics_content)
+
+    def perform_update(self, serializer):
+        from apps.core.models import Recordatorio
+
+        instance = serializer.instance
+        user = self.request.user
+        personal = getattr(user, 'personal', None) if (user and user.is_authenticated) else None
+
+        if not (user and (user.is_superuser or user.is_staff)):
+            if not personal:
+                raise PermissionDenied("Perfil de personal no encontrado.")
+            if personal.rol == 'EMPLEADO':
+                if instance.creado_por_id != personal.id:
+                    raise PermissionDenied(
+                        "No puedes modificar ni arrastrar reuniones impuestas por otras personas."
+                    )
+                proyecto_dest = serializer.validated_data.get('proyecto', instance.proyecto)
+                if not proyecto_dest or not _es_lider_proyecto(proyecto_dest, personal):
+                    raise PermissionDenied(
+                        "Solo puedes mantener la reunión dentro de un proyecto del que seas líder."
+                    )
+                internos_ids = serializer.validated_data.get('participantes_internos_ids', None)
+                self._validar_participantes_proyecto_lider(proyecto_dest, internos_ids)
+            elif personal.rol == 'GERENTE':
+                if instance.creado_por_id is not None and instance.creado_por_id != personal.id:
+                    raise PermissionDenied(
+                        "No puedes modificar ni arrastrar reuniones impuestas por otras personas."
+                    )
+
+        # Capturar estado previo para detectar modificaciones reales
+        prev_titulo = instance.titulo
+        prev_inicio = instance.fecha_hora_inicio
+        prev_fin = instance.fecha_hora_fin
+        prev_ubicacion = instance.ubicacion or ''
+        prev_tipo = instance.tipo_reunion
+        prev_desc = instance.descripcion or ''
+        prev_internos = set(instance.participantes_internos.values_list('personal_id', flat=True))
+        prev_externos = sorted((e.nombre or '', e.email or '') for e in instance.participantes_externos.all())
+
+        reunion = serializer.save()
+
+        cambios = []
+        if reunion.titulo != prev_titulo:
+            cambios.append(f"Título actualizado a '{reunion.titulo}'")
+        if reunion.fecha_hora_inicio != prev_inicio or reunion.fecha_hora_fin != prev_fin:
+            inicio_local = timezone.localtime(reunion.fecha_hora_inicio) if timezone.is_aware(reunion.fecha_hora_inicio) else reunion.fecha_hora_inicio
+            cambios.append(f"Horario reprogramado para el {inicio_local.strftime('%d/%m/%Y %H:%M hs')}")
+        if (reunion.ubicacion or '') != prev_ubicacion:
+            cambios.append(f"Ubicación/enlace actualizado a '{reunion.ubicacion or 'Sin especificar'}'")
+        if reunion.tipo_reunion != prev_tipo:
+            cambios.append(f"Modalidad cambiada a {reunion.get_tipo_reunion_display()}")
+        if (reunion.descripcion or '') != prev_desc:
+            cambios.append("Descripción / agenda actualizada")
+
+        nuevos_internos = set(reunion.participantes_internos.values_list('personal_id', flat=True))
+        nuevos_externos = sorted((e.nombre or '', e.email or '') for e in reunion.participantes_externos.all())
+        if nuevos_internos != prev_internos or nuevos_externos != prev_externos:
+            cambios.append("Lista de participantes actualizada")
+
+        if cambios:
+            try:
+                ics_content = generar_ics_reunion(reunion, es_actualizacion=True)
+                enviar_email_modificacion_reunion(reunion, cambios, ics_content)
+            except Exception:
+                pass
+
+            # Crear notificación interna (Recordatorio) para cada participante involucrado
+            try:
+                inicio_dt = timezone.localtime(reunion.fecha_hora_inicio) if timezone.is_aware(reunion.fecha_hora_inicio) else reunion.fecha_hora_inicio
+                involucrados = obtener_personal_involucrado_reunion(reunion)
+                resumen_cambios = "; ".join(cambios)
+                for p_inv in involucrados:
+                    if personal and p_inv.id == personal.id:
+                        continue
+                    Recordatorio.objects.create(
+                        usuario=p_inv,
+                        titulo=f"Reunión modificada: {reunion.titulo}",
+                        descripcion=f"Se modificó una reunión en la que participas ({resumen_cambios}).",
+                        fecha=inicio_dt.date(),
+                        hora=inicio_dt.time().replace(second=0, microsecond=0),
+                        prioridad='ALTA',
+                        email_destino=p_inv.email,
+                    )
+            except Exception:
+                pass
 
     @action(detail=False, methods=['get'], url_path='estado-ia')
     def estado_ia(self, request):

@@ -289,6 +289,8 @@ export interface Reunion {
   compromisos?: string | null;
   completada?: boolean;
   fecha_completada?: string | null;
+  creado_por?: string | null;
+  creado_por_nombre?: string | null;
   participantes_internos?: ReunionParticipanteInterno[];
   participantes_externos?: ParticipanteExterno[];
   created_at: string;
@@ -395,6 +397,7 @@ export interface AuditLog {
 
 export interface Recordatorio {
   id?: string;
+  usuario?: string | null;
   usuario_id?: string;
   usuario_nombre?: string;
   usuario_email?: string;
@@ -557,6 +560,17 @@ export interface KanbanBoardData {
     email: string;
   } | null;
   puede_editar_columnas: boolean;
+  puede_crear_tareas?: boolean;
+  es_lider_proyecto?: boolean;
+  equipo_proyecto?: {
+    id: string;
+    nombre: string;
+    apellido: string;
+    cargo: string;
+    rol: string;
+    email?: string;
+    es_lider?: boolean;
+  }[];
   columnas: KanbanColumnaConTareas[];
 }
 

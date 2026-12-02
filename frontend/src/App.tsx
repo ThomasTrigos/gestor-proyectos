@@ -64,19 +64,20 @@ function AppRoutes() {
             <Route path="/proyectos/:id" element={<ProyectoDetallePage />} />
             <Route path="/proyectos/:id/kanban" element={<ProyectoKanbanPage />} />
             <Route path="/reuniones" element={<ReunionesListPage />} />
+            <Route path="/reuniones/nueva" element={<ReunionFormPage />} />
+            <Route path="/reuniones/:id/editar" element={<ReunionFormPage />} />
             <Route path="/calendario" element={<ReunionesCalendarPage />} />
             <Route path="/reuniones/calendario" element={<ReunionesCalendarPage />} />
             <Route path="/tareas" element={<TareasListPage />} />
+            <Route path="/tareas/nueva" element={<TareaFormPage />} />
+            <Route path="/tareas/:id/editar" element={<TareaFormPage />} />
             <Route path="/configuracion" element={<ConfiguracionPage />} />
           </Route>
 
           {/* Rutas directivas y administrativas (RRHH y GERENTE) */}
           <Route element={<ProtectedRoute allowedRoles={[RolPersonal.RRHH, RolPersonal.GERENTE]} />}>
             <Route path="/empresas" element={<EmpresasListPage />} />
-            <Route path="/reuniones/nueva" element={<ReunionFormPage />} />
-            <Route path="/reuniones/:id/editar" element={<ReunionFormPage />} />
             <Route path="/financiacion" element={<FinanciacionListPage />} />
-            <Route path="/tareas/:id/editar" element={<TareaFormPage />} />
             <Route path="/configuracion/email" element={<Navigate to="/configuracion?tab=correo" replace />} />
           </Route>
 
@@ -90,8 +91,6 @@ function AppRoutes() {
             
             <Route path="/proyectos/nuevo" element={<ProyectoFormPage />} />
             <Route path="/proyectos/:id/editar" element={<ProyectoFormPage />} />
-            
-            <Route path="/tareas/nueva" element={<TareaFormPage />} />
             
             <Route path="/financiacion/nueva" element={<FinanciacionFormPage />} />
             <Route path="/financiacion/:id/editar" element={<FinanciacionFormPage />} />

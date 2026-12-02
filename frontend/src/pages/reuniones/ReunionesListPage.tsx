@@ -41,11 +41,28 @@ export default function ReunionesListPage() {
   const [mensaje, setMensaje] = useState<{ tipo: 'exito' | 'error'; texto: string } | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
 
-  const endpoint = tabActiva === 'papelera' ? '/reuniones/?papelera=true' : '/reuniones/';
-  const { data, isLoading, refetch } = useApiQuery<any>(['reuniones', tabActiva], endpoint);
   const { user } = useAuth();
   const isRRHH = user?.rol === RolPersonal.RRHH;
   const isManagerOrHR = isRRHH || user?.rol === RolPersonal.GERENTE;
+
+  const endpoint = tabActiva === 'papelera' && isRRHH
+    ? '/reuniones/?papelera=true'
+    : isManagerOrHR
+    ? '/reuniones/'
+    : '/reuniones/?solo_pendientes=true';
+  const { data, isLoading, refetch } = useApiQuery<any>(['reuniones', tabActiva, isManagerOrHR], endpoint);
+  const { data: proyData } = useApiQuery<any>(['proyectos-lider-reuniones'], '/proyectos/');
+  const esLiderAlgunProyecto = useMemo(() => {
+    if (!user) return false;
+    const proys = getResults<any>(proyData);
+    return proys.some((p: any) => {
+      const lid = typeof p.lider_proyecto === 'object' ? p.lider_proyecto?.id : (p.lider_proyecto || p.lider_proyecto_id);
+      const esLiderEq = (p.equipo_asignaciones || []).some(
+        (eq: any) => String(eq.personal_id || eq.personal?.id || eq.personal) === String(user.id) && eq.es_lider
+      );
+      return (lid && String(lid) === String(user.id)) || esLiderEq;
+    });
+  }, [proyData, user]);
 
   // Estados para modal reactivo de salud al terminar reunión
   const [promptSaludOpen, setPromptSaludOpen] = useState(false);
@@ -80,8 +97,8 @@ export default function ReunionesListPage() {
       await reunionesApi.completar(id);
       refetch();
 
-      // Si la reunión no estaba completada y pertenece a un proyecto, sugerir actualización de salud
-      if (rPrevia && !(rPrevia as any).completada && rPrevia.proyecto) {
+      // Si la reunión no estaba completada y pertenece a un proyecto, sugerir actualización de salud (solo RRHH/Gerente)
+      if (isManagerOrHR && rPrevia && !(rPrevia as any).completada && rPrevia.proyecto) {
         const projId = typeof rPrevia.proyecto === 'object' ? (rPrevia.proyecto as any).id : rPrevia.proyecto;
         const projNombre = (rPrevia as any).proyecto_nombre || 'Proyecto';
         setReunionProyecto({ id: projId, nombre: projNombre, titulo: rPrevia.titulo });
@@ -194,7 +211,7 @@ export default function ReunionesListPage() {
               <span>Ver Calendario</span>
             </Button>
           </Link>
-          {isManagerOrHR && (
+          {(isManagerOrHR || esLiderAlgunProyecto) && (
             <Link to={`/reuniones/nueva`}>
               <Button variant="primary">+ Nueva Reunión</Button>
             </Link>
@@ -367,7 +384,7 @@ export default function ReunionesListPage() {
                       >
                         {item.completada ? '↩ Reabrir' : '✓ Realizada'}
                       </button>
-                      {isManagerOrHR ? (
+                      {(isRRHH || (item.creado_por ? String(item.creado_por) === String(user?.id) : isManagerOrHR)) ? (
                         <Link to={`/reuniones/${item.id}/editar`} className="text-primary-600 hover:text-primary-900 font-medium text-xs">
                           Editar
                         </Link>

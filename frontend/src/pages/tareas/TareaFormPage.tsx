@@ -4,9 +4,10 @@ import { tareasApi } from '../../api/tareas';
 import { proyectosApi } from '../../api/proyectos';
 import { personalApi } from '../../api/personal';
 import {
-  Proyecto, Personal, PrioridadTarea, EstadoTarea,
+  Proyecto, Personal, PrioridadTarea, EstadoTarea, RolPersonal,
   PRIORIDAD_LABELS, ESTADO_TAREA_LABELS
 } from '../../types';
+import { useAuth } from '../../hooks/useAuth';
 import Button from '../../components/ui/Button';
 import Input from '../../components/ui/Input';
 import TextArea from '../../components/ui/TextArea';
@@ -19,13 +20,16 @@ export default function TareaFormPage() {
   const { id } = useParams();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const isManagerOrHR = user?.rol === RolPersonal.RRHH || user?.rol === RolPersonal.GERENTE;
   const isEditing = !!id;
   const initialProyecto = searchParams.get('proyecto') || '';
 
-  const [loading, setLoading] = useState(isEditing);
+  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [proyectos, setProyectos] = useState<Proyecto[]>([]);
   const [personalList, setPersonalList] = useState<Personal[]>([]);
+  const [tareaImpuestaPorOtro, setTareaImpuestaPorOtro] = useState(false);
 
   const [formData, setFormData] = useState({
     proyecto: initialProyecto,
@@ -43,17 +47,45 @@ export default function TareaFormPage() {
   useEffect(() => {
     const loadData = async () => {
       try {
-        const [proyRes, persRes] = await Promise.all([
-          proyectosApi.getAll(),
-          personalApi.getAll()
-        ]);
-        setProyectos(proyRes);
-        setPersonalList(persRes);
+        const proyRes = await proyectosApi.getAll();
+        let proyectosDisponibles = proyRes || [];
+
+        if (isManagerOrHR) {
+          const persRes = await personalApi.getAll();
+          setPersonalList(persRes || []);
+        } else if (user) {
+          proyectosDisponibles = proyectosDisponibles.filter((p: any) => {
+            const lid = typeof p.lider_proyecto === 'object' ? p.lider_proyecto?.id : (p.lider_proyecto || p.lider_proyecto_id);
+            const esLiderEq = (p.equipo_asignaciones || []).some(
+              (eq: any) => String(eq.personal_id || eq.personal?.id || eq.personal) === String(user.id) && eq.es_lider
+            );
+            return (lid && String(lid) === String(user.id)) || esLiderEq;
+          });
+          if (proyectosDisponibles.length === 0) {
+            alert('Solo RRHH, Gerencia o un Líder de Proyecto pueden crear o editar tareas.');
+            navigate('/tareas', { replace: true });
+            return;
+          }
+        }
+
+        setProyectos(proyectosDisponibles);
+        if (!isEditing && !initialProyecto && !isManagerOrHR && proyectosDisponibles.length === 1) {
+          setFormData(prev => ({ ...prev, proyecto: proyectosDisponibles[0].id }));
+        }
 
         if (isEditing) {
           const tarea: any = await tareasApi.getById(id!);
           const proyId = typeof tarea.proyecto === 'object' ? tarea.proyecto?.id : (tarea.proyecto || tarea.proyecto_id || '');
           const asigId = typeof tarea.asignado_a === 'object' ? tarea.asignado_a?.id : (tarea.asignado_a || tarea.asignado_a_id || '');
+          const asigPorId = typeof tarea.asignado_por === 'object' ? tarea.asignado_por?.id : (tarea.asignado_por || tarea.asignado_por_id || '');
+          if (!isManagerOrHR && !proyectosDisponibles.some(p => String(p.id) === String(proyId))) {
+            alert('Solo puedes editar tareas pertenecientes a proyectos que lideras.');
+            navigate('/tareas', { replace: true });
+            return;
+          }
+          if (!isManagerOrHR && user && asigPorId && String(asigPorId) !== String(user.id) && String(asigId) === String(user.id)) {
+            setTareaImpuestaPorOtro(true);
+          }
           setFormData({
             proyecto: proyId,
             titulo: tarea.titulo || '',
@@ -75,7 +107,7 @@ export default function TareaFormPage() {
       }
     };
     loadData();
-  }, [id, isEditing]);
+  }, [id, isEditing, isManagerOrHR, user, initialProyecto, navigate]);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
     const { name, value } = e.target;
@@ -204,31 +236,41 @@ export default function TareaFormPage() {
                 <label className="block text-sm font-medium text-gray-700 mb-1">
                   Programador / Profesional Asignado <span className="text-red-500">*</span>
                 </label>
-                <Select
-                  name="asignado_a"
-                  value={formData.asignado_a}
-                  onChange={handleChange}
-                  options={[
-                    { value: '', label: 'Seleccione el profesional...' },
-                    ...personalList.map(p => ({
-                      value: p.id,
-                      label: `${p.nombre} ${p.apellido} (${p.cargo} - ${p.rol})`
-                    }))
-                  ]}
-                  required
-                />
                 {(() => {
-                  const proySeleccionado = proyectos.find(p => p.id === formData.proyecto);
-                  const equipoIds = proySeleccionado?.equipo_asignaciones?.map((e: any) => e.personal_id || e.personal?.id || e.personal) || [];
-                  const esMiembro = !formData.asignado_a || !formData.proyecto || equipoIds.includes(formData.asignado_a);
-                  return !esMiembro ? (
-                    <p className="text-xs text-indigo-700 bg-indigo-50 border border-indigo-200 p-2 rounded-md mt-2 flex items-center gap-1.5">
-                      <span>ℹ️</span>
-                      <span>
-                        Este profesional no pertenece al equipo actual del proyecto. Se agregará automáticamente al <strong>Equipo Encargado</strong>.
-                      </span>
-                    </p>
-                  ) : null;
+                  const proySeleccionado = proyectos.find(p => String(p.id) === String(formData.proyecto));
+                  const opcionesAsignado = isManagerOrHR
+                    ? personalList.map(p => ({
+                        value: p.id,
+                        label: `${p.nombre} ${p.apellido} (${p.cargo} - ${p.rol})`
+                      }))
+                    : (proySeleccionado?.equipo_asignaciones || []).map((eq: any) => ({
+                        value: String(eq.personal_id || eq.personal?.id || eq.personal),
+                        label: `${eq.personal_nombre || (eq.personal ? `${eq.personal.nombre} ${eq.personal.apellido}` : 'Integrante')} (${eq.personal_cargo || eq.personal?.cargo || 'Equipo'})`
+                      }));
+                  const equipoIds = proySeleccionado?.equipo_asignaciones?.map((e: any) => String(e.personal_id || e.personal?.id || e.personal)) || [];
+                  const esMiembro = !formData.asignado_a || !formData.proyecto || equipoIds.includes(String(formData.asignado_a));
+                  return (
+                    <>
+                      <Select
+                        name="asignado_a"
+                        value={formData.asignado_a}
+                        onChange={handleChange}
+                        options={[
+                          { value: '', label: formData.proyecto || isManagerOrHR ? 'Seleccione el profesional...' : 'Seleccione primero el proyecto...' },
+                          ...opcionesAsignado
+                        ]}
+                        required
+                      />
+                      {isManagerOrHR && !esMiembro && (
+                        <p className="text-xs text-indigo-700 bg-indigo-50 border border-indigo-200 p-2 rounded-md mt-2 flex items-center gap-1.5">
+                          <span>ℹ️</span>
+                          <span>
+                            Este profesional no pertenece al equipo actual del proyecto. Se agregará automáticamente al <strong>Equipo Encargado</strong>.
+                          </span>
+                        </p>
+                      )}
+                    </>
+                  );
                 })()}
               </div>
 
@@ -260,28 +302,30 @@ export default function TareaFormPage() {
                 </div>
               )}
 
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Etapa de Proyecto Asociada
-                </label>
-                <Select
-                  name="estado_proyecto"
-                  value={formData.estado_proyecto}
-                  onChange={handleChange}
-                  options={[
-                    { value: 'OPORTUNIDAD', label: 'Oportunidad (Etapa Inicial / Relevamiento)' },
-                    { value: 'TRABAJANDO', label: 'Trabajando (Ejecución Oficial)' },
-                    { value: 'PAUSADO', label: 'Pausado' },
-                    { value: 'SEGUIMIENTO', label: 'Seguimiento (Soporte / Post-entrega)' },
-                    { value: 'CONCRETADO', label: 'Concretado' },
-                    { value: 'CAIDO', label: 'Caído' },
-                  ]}
-                  required
-                />
-                <p className="text-[11px] text-gray-500 mt-1">
-                  En el Predictor de Salud (PHS), completar tareas de etapa inicial aporta hasta un 10% del total.
-                </p>
-              </div>
+              {isManagerOrHR && (
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Etapa de Proyecto Asociada
+                  </label>
+                  <Select
+                    name="estado_proyecto"
+                    value={formData.estado_proyecto}
+                    onChange={handleChange}
+                    options={[
+                      { value: 'OPORTUNIDAD', label: 'Oportunidad (Etapa Inicial / Relevamiento)' },
+                      { value: 'TRABAJANDO', label: 'Trabajando (Ejecución Oficial)' },
+                      { value: 'PAUSADO', label: 'Pausado' },
+                      { value: 'SEGUIMIENTO', label: 'Seguimiento (Soporte / Post-entrega)' },
+                      { value: 'CONCRETADO', label: 'Concretado' },
+                      { value: 'CAIDO', label: 'Caído' },
+                    ]}
+                    required
+                  />
+                  <p className="text-[11px] text-gray-500 mt-1">
+                    En el Predictor de Salud (PHS), completar tareas de etapa inicial aporta hasta un 10% del total.
+                  </p>
+                </div>
+              )}
 
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">
@@ -292,6 +336,7 @@ export default function TareaFormPage() {
                   name="fecha_inicio"
                   value={formData.fecha_inicio}
                   onChange={handleChange}
+                  disabled={tareaImpuestaPorOtro}
                 />
                 <p className="text-[11px] text-gray-500 mt-1">
                   Permite definir cuándo comenzará la tarea si está planificada a futuro.
@@ -307,8 +352,14 @@ export default function TareaFormPage() {
                   name="fecha_limite"
                   value={formData.fecha_limite}
                   onChange={handleChange}
+                  disabled={tareaImpuestaPorOtro}
                   required
                 />
+                {tareaImpuestaPorOtro && (
+                  <p className="text-[11px] text-amber-700 mt-1">
+                    Las fechas de una tarea impuesta por un superior no pueden modificarse.
+                  </p>
+                )}
               </div>
             </div>
 

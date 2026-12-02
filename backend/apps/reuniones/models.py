@@ -33,6 +33,7 @@ class Reunion(models.Model):
     compromisos = models.TextField(null=True, blank=True, help_text="Compromisos y acuerdos clave")
     completada = models.BooleanField(default=False)
     fecha_completada = models.DateTimeField(null=True, blank=True)
+    creado_por = models.ForeignKey('personal.Personal', null=True, blank=True, on_delete=models.SET_NULL, related_name='reuniones_creadas')
     eliminado = models.BooleanField(default=False, db_index=True)
     fecha_eliminacion = models.DateTimeField(null=True, blank=True)
     eliminado_por = models.ForeignKey('personal.Personal', null=True, blank=True, on_delete=models.SET_NULL, related_name='reuniones_eliminadas')

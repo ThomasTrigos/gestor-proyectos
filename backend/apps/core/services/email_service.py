@@ -145,6 +145,111 @@ def enviar_email_reunion(reunion, ics_content=None):
                 logger.error(f"Error al enviar email reunión a externo {partic_ext.email}: {e}")
 
 
+def obtener_personal_involucrado_reunion(reunion):
+    """
+    Retorna el diccionario {personal_id: Personal} de todos los integrantes internos
+    involucrados en una reunión (participantes internos explícitos o, si no se detallaron
+    y la reunión pertenece a un proyecto, los integrantes de dicho proyecto).
+    """
+    involucrados = {}
+    internos_qs = list(reunion.participantes_internos.select_related('personal').all())
+    for pi in internos_qs:
+        if pi.personal and pi.personal.activo:
+            involucrados[pi.personal.id] = pi.personal
+
+    if not involucrados and reunion.proyecto:
+        if reunion.proyecto.lider_proyecto and reunion.proyecto.lider_proyecto.activo:
+            involucrados[reunion.proyecto.lider_proyecto.id] = reunion.proyecto.lider_proyecto
+        for eq in reunion.proyecto.equipo_asignaciones.select_related('personal').all():
+            if eq.personal and eq.personal.activo:
+                involucrados[eq.personal.id] = eq.personal
+
+    return list(involucrados.values())
+
+
+def enviar_email_modificacion_reunion(reunion, cambios_lista, ics_content=None):
+    asunto = f"🔄 Reunión actualizada: {reunion.titulo}"
+    conexion, remitente = obtener_conexion_email()
+    titulo_seguro = escape(reunion.titulo)
+    proyecto_seguro = escape(reunion.proyecto.nombre if reunion.proyecto else 'General')
+    descripcion_segura = escape(reunion.descripcion or '-')
+    ubicacion_segura = escape(reunion.ubicacion or '-')
+    cambios_html = "".join(f"<li>{escape(c)}</li>" for c in (cambios_lista or []))
+    fin_txt = f" a {reunion.fecha_hora_fin}" if reunion.fecha_hora_fin else ""
+
+    destinatarios_internos = obtener_personal_involucrado_reunion(reunion)
+    enviados = 0
+
+    for personal in destinatarios_internos:
+        if not personal.email:
+            continue
+        nombre_seguro = escape(personal.nombre)
+        mensaje_html = f"""
+        <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 8px;">
+            <h2 style="color: #d97706; margin-top: 0;">🔄 Actualización de Reunión</h2>
+            <p>Hola <strong>{nombre_seguro}</strong>,</p>
+            <p>Se han modificado los detalles de una reunión en la que estás involucrado/a (Proyecto: <strong>{proyecto_seguro}</strong>).</p>
+            <div style="background-color: #fffbeb; padding: 14px; border-left: 4px solid #f59e0b; border-radius: 4px; margin: 14px 0;">
+                <strong>Cambios registrados:</strong>
+                <ul style="margin: 8px 0 0 0; padding-left: 18px;">{cambios_html}</ul>
+            </div>
+            <p><strong>Título:</strong> {titulo_seguro}</p>
+            <p><strong>Nueva Fecha y Hora:</strong> {reunion.fecha_hora_inicio}{fin_txt}</p>
+            <p><strong>Ubicación / Enlace:</strong> {ubicacion_segura}</p>
+            <p><strong>Descripción:</strong> {descripcion_segura}</p>
+        </div>
+        """
+        msg = EmailMultiAlternatives(
+            subject=asunto,
+            body=f"Se actualizó la reunión '{reunion.titulo}'. Cambios: {'; '.join(cambios_lista or [])}",
+            from_email=remitente,
+            to=[personal.email],
+            connection=conexion
+        )
+        msg.attach_alternative(mensaje_html, "text/html")
+        if ics_content:
+            msg.attach('reunion_actualizada.ics', ics_content, 'text/calendar')
+        try:
+            msg.send(fail_silently=True)
+            enviados += 1
+        except Exception as e:
+            logger.error(f"Error al enviar email de actualización de reunión a {personal.email}: {e}")
+
+    for partic_ext in reunion.participantes_externos.all():
+        if partic_ext.email:
+            nombre_ext_seguro = escape(partic_ext.nombre)
+            mensaje_html = f"""
+            <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 8px;">
+                <h2 style="color: #d97706; margin-top: 0;">🔄 Actualización de Reunión</h2>
+                <p>Hola <strong>{nombre_ext_seguro}</strong>,</p>
+                <p>Se han actualizado los datos de la reunión <strong>{titulo_seguro}</strong> ({proyecto_seguro}).</p>
+                <div style="background-color: #fffbeb; padding: 14px; border-left: 4px solid #f59e0b; border-radius: 4px; margin: 14px 0;">
+                    <strong>Cambios registrados:</strong>
+                    <ul style="margin: 8px 0 0 0; padding-left: 18px;">{cambios_html}</ul>
+                </div>
+                <p><strong>Nueva Fecha y Hora:</strong> {reunion.fecha_hora_inicio}{fin_txt}</p>
+                <p><strong>Ubicación / Enlace:</strong> {ubicacion_segura}</p>
+            </div>
+            """
+            msg = EmailMultiAlternatives(
+                subject=asunto,
+                body=f"Se actualizó la reunión '{reunion.titulo}'. Cambios: {'; '.join(cambios_lista or [])}",
+                from_email=remitente,
+                to=[partic_ext.email],
+                connection=conexion
+            )
+            msg.attach_alternative(mensaje_html, "text/html")
+            if ics_content:
+                msg.attach('reunion_actualizada.ics', ics_content, 'text/calendar')
+            try:
+                msg.send(fail_silently=True)
+                enviados += 1
+            except Exception as e:
+                logger.error(f"Error al enviar email de actualización de reunión a externo {partic_ext.email}: {e}")
+
+    return enviados
+
+
 def enviar_email_equipo(proyecto, personal):
     asunto = f"Asignación al proyecto: {proyecto.nombre}"
     token = personal.token_confirmacion

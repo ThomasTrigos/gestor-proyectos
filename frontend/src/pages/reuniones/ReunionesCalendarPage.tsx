@@ -81,7 +81,8 @@ const ReunionesCalendarPage: React.FC = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
 
-  const isManagerOrHR = user?.rol === RolPersonal.GERENTE || user?.rol === RolPersonal.RRHH;
+  const isRRHH = user?.rol === RolPersonal.RRHH;
+  const isManagerOrHR = user?.rol === RolPersonal.GERENTE || isRRHH;
 
   const [reuniones, setReuniones] = useState<Reunion[]>([]);
   const [recordatorios, setRecordatorios] = useState<Recordatorio[]>([]);
@@ -146,6 +147,7 @@ const ReunionesCalendarPage: React.FC = () => {
         reunionesApi.getAll(),
         recordatoriosApi.getAll(),
         tareasApi.getAll(),
+        proyectosApi.getAll().catch(() => []),
       ];
 
       if (isManagerOrHR) {
@@ -154,22 +156,21 @@ const ReunionesCalendarPage: React.FC = () => {
             console.warn('No se pudo cargar financiación', err);
             return [];
           }),
-          proyectosApi.getAll().catch(() => []),
           personalApi.getAll().catch(() => [])
         );
       }
 
       const results = await Promise.all(promises);
-      const [reunionesRes, recordatoriosRes, tareasRes] = results;
+      const [reunionesRes, recordatoriosRes, tareasRes, proyRes] = results;
       setReuniones(Array.isArray(reunionesRes) ? reunionesRes : []);
       setRecordatorios(Array.isArray(recordatoriosRes) ? recordatoriosRes : []);
       setTareas(Array.isArray(tareasRes) ? tareasRes : []);
+      const pList = Array.isArray(proyRes) ? proyRes : (proyRes?.results || []);
+      setProyectos(pList);
 
-      if (isManagerOrHR && results.length > 3) {
-        const [, , , finRes, proyRes, persRes] = results;
+      if (isManagerOrHR && results.length > 4) {
+        const [, , , , finRes, persRes] = results;
         setFinanciaciones(Array.isArray(finRes) ? finRes : (finRes?.results || []));
-        const pList = Array.isArray(proyRes) ? proyRes : (proyRes?.results || []);
-        setProyectos(pList);
         setPersonalList(Array.isArray(persRes) ? persRes : []);
       }
     } catch (error) {
@@ -182,6 +183,62 @@ const ReunionesCalendarPage: React.FC = () => {
   useEffect(() => {
     loadData();
   }, [user]);
+
+  const proyectosLiderados = useMemo(() => {
+    if (!user) return [];
+    return proyectos.filter((p: any) => {
+      const lid = typeof p.lider_proyecto === 'object' ? p.lider_proyecto?.id : (p.lider_proyecto || p.lider_proyecto_id);
+      const esLiderEq = (p.equipo_asignaciones || []).some(
+        (eq: any) => String(eq.personal_id || eq.personal?.id || eq.personal) === String(user.id) && eq.es_lider
+      );
+      return (lid && String(lid) === String(user.id)) || esLiderEq;
+    });
+  }, [proyectos, user]);
+
+  const proyectosLideradosIds = useMemo(
+    () => new Set(proyectosLiderados.map(p => String(p.id))),
+    [proyectosLiderados]
+  );
+  const esLiderAlgunProyecto = proyectosLiderados.length > 0;
+  const puedeCrearActividadProyecto = isManagerOrHR || esLiderAlgunProyecto;
+  const proyectosAsignables = isManagerOrHR ? proyectos : proyectosLiderados;
+
+  // Permisos de arrastre y edición en el calendario (no se arrastran reuniones/tareas impuestas por otros)
+  const puedeArrastrarReunion = (r: Reunion) => {
+    if (isRRHH) return true;
+    if (r.creado_por) {
+      return String(r.creado_por) === String(user?.id || '');
+    }
+    return isManagerOrHR;
+  };
+
+  const puedeEditarTarea = (t: Tarea) => {
+    if (isManagerOrHR) return true;
+    const proyId = String(t.proyecto_id || (typeof t.proyecto === 'object' ? (t.proyecto as any)?.id : t.proyecto) || '');
+    return proyectosLideradosIds.has(proyId);
+  };
+
+  const puedeArrastrarTarea = (t: Tarea) => {
+    if (isManagerOrHR) return true;
+    const proyId = String(t.proyecto_id || (typeof t.proyecto === 'object' ? (t.proyecto as any)?.id : t.proyecto) || '');
+    if (!proyectosLideradosIds.has(proyId)) return false;
+    const asigPorId = typeof t.asignado_por === 'object' ? (t.asignado_por as any)?.id : (t.asignado_por || t.asignado_por_id);
+    const asigAId = typeof t.asignado_a === 'object' ? (t.asignado_a as any)?.id : (t.asignado_a || t.asignado_a_id);
+    if (asigPorId && String(asigPorId) !== String(user?.id || '') && String(asigAId) === String(user?.id || '')) {
+      return false;
+    }
+    return true;
+  };
+
+  const puedeArrastrarRecordatorio = (rec: Recordatorio) => {
+    if (isRRHH) return true;
+    const ownerId = rec.usuario || rec.usuario_id;
+    return !ownerId || String(ownerId) === String(user?.id || '');
+  };
+
+  const puedeArrastrarCuota = (fin: FinanciacionEvento) => {
+    return isRRHH && fin.tipo !== 'ACUERDO_FINANCIACION';
+  };
 
   const getDaysInMonth = (y: number, m: number) => {
     return new Date(y, m + 1, 0).getDate();
@@ -226,14 +283,15 @@ const ReunionesCalendarPage: React.FC = () => {
 
   const reunionesByDate = useMemo(() => {
     const map: { [key: string]: Reunion[] } = {};
-    reuniones.forEach(r => {
+    const source = isManagerOrHR ? reuniones : reuniones.filter(r => !r.completada);
+    source.forEach(r => {
       const k = getReunionDateKey(r);
       if (!k) return;
       if (!map[k]) map[k] = [];
       map[k].push(r);
     });
     return map;
-  }, [reuniones]);
+  }, [reuniones, isManagerOrHR]);
 
   const recordatoriosByDate = useMemo(() => {
     const map: { [key: string]: Recordatorio[] } = {};
@@ -249,26 +307,28 @@ const ReunionesCalendarPage: React.FC = () => {
   // Inicios de tareas organizados por fecha de inicio (elemento propio en el calendario)
   const tareasInicioByDate = useMemo(() => {
     const map: { [key: string]: Tarea[] } = {};
-    tareas.forEach(t => {
+    const source = isManagerOrHR ? tareas : tareas.filter(t => t.estado !== 'COMPLETADA' && t.estado !== 'CANCELADA');
+    source.forEach(t => {
       if (!t.fecha_inicio) return;
       const k = t.fecha_inicio.substring(0, 10);
       if (!map[k]) map[k] = [];
       map[k].push(t);
     });
     return map;
-  }, [tareas]);
+  }, [tareas, isManagerOrHR]);
 
   // Entregas de tareas organizadas por fecha límite
   const tareasFinByDate = useMemo(() => {
     const map: { [key: string]: Tarea[] } = {};
-    tareas.forEach(t => {
+    const source = isManagerOrHR ? tareas : tareas.filter(t => t.estado !== 'COMPLETADA' && t.estado !== 'CANCELADA');
+    source.forEach(t => {
       if (!t.fecha_limite) return;
       const k = t.fecha_limite.substring(0, 10);
       if (!map[k]) map[k] = [];
       map[k].push(t);
     });
     return map;
-  }, [tareas]);
+  }, [tareas, isManagerOrHR]);
 
   const tareasByDate = tareasFinByDate;
 
@@ -387,7 +447,7 @@ const ReunionesCalendarPage: React.FC = () => {
     setRecEnviarEmail(false);
     setRecEmailDestino(user?.email || '');
 
-    setTaskProyectoId(proyectos.length > 0 ? proyectos[0].id : '');
+    setTaskProyectoId(proyectosAsignables.length > 0 ? proyectosAsignables[0].id : '');
     setTaskAsignadoAId('');
     setTaskTitulo('');
     setTaskDescripcion('');
@@ -528,7 +588,7 @@ const ReunionesCalendarPage: React.FC = () => {
         });
         setNotificacionArrastre({
           type: 'success',
-          text: `Reunión "${item.titulo}" reprogramada al ${formatDate(targetDateKey)} a las ${timePart.substring(0, 5)} hs.`
+          text: `Reunión "${item.titulo}" reprogramada al ${formatDate(targetDateKey)} a las ${timePart.substring(0, 5)} hs. Se notificó a los involucrados.`
         });
         await loadData();
       } else if (item.tipo === 'recordatorio') {
@@ -632,7 +692,8 @@ const ReunionesCalendarPage: React.FC = () => {
       setModalTab('agenda');
     } catch (err: any) {
       console.error('Error al crear recordatorio', err);
-      setActionMessage({ type: 'error', text: 'No se pudo guardar el recordatorio. Intente nuevamente.' });
+      const serverMsg = err.response?.data?.detail || err.response?.data?.error;
+      setActionMessage({ type: 'error', text: serverMsg || 'No se pudo guardar el recordatorio. Intente nuevamente.' });
     } finally {
       setSavingRec(false);
     }
@@ -721,15 +782,17 @@ const ReunionesCalendarPage: React.FC = () => {
           </h1>
           <p className="text-sm text-gray-500 mt-1">
             {isManagerOrHR
-              ? 'Visualización integral de reuniones, fechas y vencimientos de financiación, inicios y entregas de tareas y recordatorios. Arrastre cualquier elemento para reprogramar su fecha.'
-              : 'Visualización integral de tus reuniones asignadas, inicios y entregas de tareas y recordatorios personales. Arrastre cualquier elemento para reprogramar su fecha.'}
+              ? 'Visualización integral de reuniones, fechas y vencimientos de financiación, inicios y entregas de tareas y recordatorios. Arrastre los elementos propios o bajo su gestión para reprogramar su fecha.'
+              : esLiderAlgunProyecto
+              ? 'Tus tareas y reuniones pendientes, recordatorios propios y gestión de actividades del proyecto que lideras. Las reuniones o fechas impuestas por terceros están protegidas contra arrastre.'
+              : 'Visualización de tus tareas y reuniones pendientes y tus recordatorios personales. Las reuniones o tareas impuestas por otras personas no pueden reprogramarse.'}
           </p>
         </div>
         <div className="flex items-center gap-3">
           <Button onClick={goToToday} variant="secondary" className="text-sm">
             Hoy
           </Button>
-          {isManagerOrHR && (
+          {puedeCrearActividadProyecto && (
             <Button onClick={() => navigate('/reuniones/nueva')} variant="primary" className="flex items-center gap-2">
               <Plus size={16} />
               Nueva Reunión
@@ -1016,16 +1079,17 @@ const ReunionesCalendarPage: React.FC = () => {
 
                 {/* Day Items List with Text Wrapping & Dynamic Font Sizing */}
                 <div className="space-y-1.5 flex-1 overflow-y-auto max-h-[155px] pr-0.5 scrollbar-thin">
-                  {/* Reuniones (Arrastrables) */}
+                  {/* Reuniones */}
                   {dayReuniones.slice(0, 3).map(r => {
                     const fStr = r.fecha_hora_inicio || r.fecha_hora || '';
                     const timeStr = fStr ? new Date(fStr).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }) : '';
                     const titulo = r.titulo || r.motivo || 'Reunión';
+                    const arrastrable = puedeArrastrarReunion(r);
                     return (
                       <div
                         key={`r-${r.id}`}
-                        draggable={true}
-                        onDragStart={(e) => handleDragStart(e, {
+                        draggable={arrastrable}
+                        onDragStart={(e) => arrastrable && handleDragStart(e, {
                           tipo: 'reunion',
                           id: r.id,
                           titulo,
@@ -1033,65 +1097,91 @@ const ReunionesCalendarPage: React.FC = () => {
                           raw: r
                         })}
                         onDragEnd={handleDragEnd}
-                        className="calendar-event-item px-2 py-1 bg-blue-100 text-blue-900 rounded font-medium flex items-start gap-1.5 border border-blue-200 cursor-grab active:cursor-grabbing hover:bg-blue-200 transition-all select-none shadow-2xs whitespace-normal break-words"
-                        title={`Reunión: ${timeStr} - ${titulo} (Arrastre para mover de fecha)`}
+                        className={`calendar-event-item px-2 py-1 bg-blue-100 text-blue-900 rounded font-medium flex items-start gap-1.5 border border-blue-200 transition-all select-none shadow-2xs whitespace-normal break-words ${
+                          arrastrable ? 'cursor-grab active:cursor-grabbing hover:bg-blue-200' : 'cursor-pointer opacity-95'
+                        }`}
+                        title={`Reunión: ${timeStr} - ${titulo} ${arrastrable ? '(Arrastre para reprogramar)' : '(Impuesta por otra persona — fecha fija)'}`}
                       >
                         <span className="w-2 h-2 rounded-full bg-blue-600 shrink-0 mt-1"></span>
-                        <span className="whitespace-normal break-words leading-tight">{timeStr ? `${timeStr} ` : ''}{titulo}</span>
+                        <span className="whitespace-normal break-words leading-tight">
+                          {!arrastrable && '🔒 '}{timeStr ? `${timeStr} ` : ''}{titulo}
+                        </span>
                       </div>
                     );
                   })}
 
                   {/* Inicios de Tareas (Elemento propio en el calendario) */}
-                  {dayTareasInicio.slice(0, 3).map(t => (
-                    <div
-                      key={`t-ini-${t.id}`}
-                      draggable={true}
-                      onDragStart={(e) => handleDragStart(e, {
-                        tipo: 'tarea_inicio',
-                        id: t.id,
-                        titulo: `Inicio: ${t.titulo}`,
-                        fechaOrigen: dateKey,
-                        raw: t
-                      })}
-                      onDragEnd={handleDragEnd}
-                      onClick={(e) => { e.stopPropagation(); navigate(`/tareas/${t.id}/editar`); }}
-                      className="calendar-event-item px-2 py-1 bg-sky-100 text-sky-950 rounded font-semibold flex items-start gap-1.5 border border-sky-300 cursor-grab active:cursor-grabbing hover:bg-sky-200 transition-all select-none shadow-2xs whitespace-normal break-words"
-                      title={`🚀 Inicio de Tarea: ${t.titulo} (${t.proyecto_nombre || ''}) - Arrastre para mover fecha de inicio`}
-                    >
-                      <span className="shrink-0 mt-0.5 leading-none">🚀</span>
-                      <span className="whitespace-normal break-words leading-tight">Inicio: {t.titulo}</span>
-                    </div>
-                  ))}
+                  {dayTareasInicio.slice(0, 3).map(t => {
+                    const arrastrable = puedeArrastrarTarea(t);
+                    const editable = puedeEditarTarea(t);
+                    return (
+                      <div
+                        key={`t-ini-${t.id}`}
+                        draggable={arrastrable}
+                        onDragStart={(e) => arrastrable && handleDragStart(e, {
+                          tipo: 'tarea_inicio',
+                          id: t.id,
+                          titulo: `Inicio: ${t.titulo}`,
+                          fechaOrigen: dateKey,
+                          raw: t
+                        })}
+                        onDragEnd={handleDragEnd}
+                        onClick={(e) => {
+                          if (editable) {
+                            e.stopPropagation();
+                            navigate(`/tareas/${t.id}/editar`);
+                          }
+                        }}
+                        className={`calendar-event-item px-2 py-1 bg-sky-100 text-sky-950 rounded font-semibold flex items-start gap-1.5 border border-sky-300 transition-all select-none shadow-2xs whitespace-normal break-words ${
+                          arrastrable ? 'cursor-grab active:cursor-grabbing hover:bg-sky-200' : 'cursor-pointer'
+                        }`}
+                        title={`🚀 Inicio de Tarea: ${t.titulo} (${t.proyecto_nombre || ''}) ${arrastrable ? '- Arrastre para mover fecha de inicio' : '- Fecha fijada por responsable'}`}
+                      >
+                        <span className="shrink-0 mt-0.5 leading-none">🚀</span>
+                        <span className="whitespace-normal break-words leading-tight">Inicio: {t.titulo}</span>
+                      </div>
+                    );
+                  })}
 
                   {/* Entregas de Tareas (Fecha Límite) */}
-                  {dayTareasFin.slice(0, 3).map(t => (
-                    <div
-                      key={`t-fin-${t.id}`}
-                      draggable={true}
-                      onDragStart={(e) => handleDragStart(e, {
-                        tipo: 'tarea_limite',
-                        id: t.id,
-                        titulo: `Entrega: ${t.titulo}`,
-                        fechaOrigen: dateKey,
-                        raw: t
-                      })}
-                      onDragEnd={handleDragEnd}
-                      onClick={(e) => { e.stopPropagation(); navigate(`/tareas/${t.id}/editar`); }}
-                      className="calendar-event-item px-2 py-1 bg-amber-100 text-amber-950 rounded font-medium flex items-start gap-1.5 border border-amber-300 cursor-grab active:cursor-grabbing hover:bg-amber-200 transition-all select-none shadow-2xs whitespace-normal break-words"
-                      title={`🏁 Entrega / Límite: ${t.titulo} (${t.proyecto_nombre || ''}) - Arrastre para mover fecha límite`}
-                    >
-                      <CheckSquare className="w-3.5 h-3.5 text-amber-700 shrink-0 mt-0.5" />
-                      <span className="whitespace-normal break-words leading-tight">Entrega: {t.titulo}</span>
-                    </div>
-                  ))}
+                  {dayTareasFin.slice(0, 3).map(t => {
+                    const arrastrable = puedeArrastrarTarea(t);
+                    const editable = puedeEditarTarea(t);
+                    return (
+                      <div
+                        key={`t-fin-${t.id}`}
+                        draggable={arrastrable}
+                        onDragStart={(e) => arrastrable && handleDragStart(e, {
+                          tipo: 'tarea_limite',
+                          id: t.id,
+                          titulo: `Entrega: ${t.titulo}`,
+                          fechaOrigen: dateKey,
+                          raw: t
+                        })}
+                        onDragEnd={handleDragEnd}
+                        onClick={(e) => {
+                          if (editable) {
+                            e.stopPropagation();
+                            navigate(`/tareas/${t.id}/editar`);
+                          }
+                        }}
+                        className={`calendar-event-item px-2 py-1 bg-amber-100 text-amber-950 rounded font-medium flex items-start gap-1.5 border border-amber-300 transition-all select-none shadow-2xs whitespace-normal break-words ${
+                          arrastrable ? 'cursor-grab active:cursor-grabbing hover:bg-amber-200' : 'cursor-pointer'
+                        }`}
+                        title={`🏁 Entrega / Límite: ${t.titulo} (${t.proyecto_nombre || ''}) ${arrastrable ? '- Arrastre para mover fecha límite' : '- Fecha límite fijada por responsable'}`}
+                      >
+                        <CheckSquare className="w-3.5 h-3.5 text-amber-700 shrink-0 mt-0.5" />
+                        <span className="whitespace-normal break-words leading-tight">Entrega: {t.titulo}</span>
+                      </div>
+                    );
+                  })}
 
                   {/* Financiación y Cobros */}
                   {isManagerOrHR && dayFinanzas.slice(0, 3).map(fin => {
                     const montoFormat = fin.pagoEnDolares && fin.montoUsd
                       ? `${fin.montoUsd} USD`
                       : `${Number(fin.monto).toLocaleString('es-AR', { minimumFractionDigits: 0 })} ${fin.moneda}`;
-                    const esDrag = fin.tipo !== 'ACUERDO_FINANCIACION';
+                    const esDrag = puedeArrastrarCuota(fin);
                     return (
                       <div
                         key={`fin-${fin.id}`}
@@ -1116,29 +1206,34 @@ const ReunionesCalendarPage: React.FC = () => {
                   })}
 
                   {/* Recordatorios */}
-                  {dayRecs.slice(0, 2).map(rec => (
-                    <div
-                      key={`rec-${rec.id}`}
-                      draggable={true}
-                      onDragStart={(e) => handleDragStart(e, {
-                        tipo: 'recordatorio',
-                        id: rec.id!,
-                        titulo: rec.titulo,
-                        fechaOrigen: dateKey,
-                        raw: rec
-                      })}
-                      onDragEnd={handleDragEnd}
-                      className={`calendar-event-item px-2 py-1 rounded font-medium flex items-start gap-1.5 border cursor-grab active:cursor-grabbing hover:bg-purple-200 transition-all select-none shadow-2xs whitespace-normal break-words ${
-                        rec.completado
-                          ? 'bg-gray-100 text-gray-500 line-through border-gray-200'
-                          : 'bg-purple-100 text-purple-950 border-purple-200'
-                      }`}
-                      title={`Recordatorio: ${rec.titulo} (Arrastre para mover de fecha)`}
-                    >
-                      <span className="w-2 h-2 rounded-full bg-purple-600 shrink-0 mt-1"></span>
-                      <span className="whitespace-normal break-words leading-tight">{rec.hora ? `${rec.hora} ` : ''}{rec.titulo}</span>
-                    </div>
-                  ))}
+                  {dayRecs.slice(0, 2).map(rec => {
+                    const arrastrable = puedeArrastrarRecordatorio(rec);
+                    return (
+                      <div
+                        key={`rec-${rec.id}`}
+                        draggable={arrastrable}
+                        onDragStart={(e) => arrastrable && handleDragStart(e, {
+                          tipo: 'recordatorio',
+                          id: rec.id!,
+                          titulo: rec.titulo,
+                          fechaOrigen: dateKey,
+                          raw: rec
+                        })}
+                        onDragEnd={handleDragEnd}
+                        className={`calendar-event-item px-2 py-1 rounded font-medium flex items-start gap-1.5 border transition-all select-none shadow-2xs whitespace-normal break-words ${
+                          arrastrable ? 'cursor-grab active:cursor-grabbing hover:bg-purple-200' : 'cursor-pointer'
+                        } ${
+                          rec.completado
+                            ? 'bg-gray-100 text-gray-500 line-through border-gray-200'
+                            : 'bg-purple-100 text-purple-950 border-purple-200'
+                        }`}
+                        title={`Recordatorio: ${rec.titulo} ${arrastrable ? '(Arrastre para mover de fecha)' : ''}`}
+                      >
+                        <span className="w-2 h-2 rounded-full bg-purple-600 shrink-0 mt-1"></span>
+                        <span className="whitespace-normal break-words leading-tight">{rec.hora ? `${rec.hora} ` : ''}{rec.titulo}</span>
+                      </div>
+                    );
+                  })}
 
                   {/* More items indicator */}
                   {totalItems > 4 && (
@@ -1213,7 +1308,7 @@ const ReunionesCalendarPage: React.FC = () => {
                 Dejar Recordatorio / Nota
               </button>
 
-              {isManagerOrHR && (
+              {puedeCrearActividadProyecto && (
                 <button
                   onClick={() => { setModalTab('tarea'); setActionMessage(null); }}
                   className={`pb-3 px-4 text-sm font-medium border-b-2 transition-colors flex items-center gap-2 shrink-0 cursor-pointer ${
@@ -1257,10 +1352,21 @@ const ReunionesCalendarPage: React.FC = () => {
                 <div className="space-y-6">
                   {/* SECCIÓN 1: REUNIONES */}
                   <div>
-                    <h3 className="text-sm font-bold text-gray-800 flex items-center gap-2 mb-2.5">
-                      <span className="w-2.5 h-2.5 rounded-full bg-blue-500"></span>
-                      Reuniones Programadas ({selectedDayReuniones.length})
-                    </h3>
+                    <div className="flex justify-between items-center mb-2.5">
+                      <h3 className="text-sm font-bold text-gray-800 flex items-center gap-2">
+                        <span className="w-2.5 h-2.5 rounded-full bg-blue-500"></span>
+                        Reuniones Programadas ({selectedDayReuniones.length})
+                      </h3>
+                      {puedeCrearActividadProyecto && (
+                        <button
+                          onClick={() => navigate(`/reuniones/nueva?fecha=${selectedDateKey}${!isManagerOrHR && proyectosLiderados[0] ? `&proyecto=${proyectosLiderados[0].id}` : ''}`)}
+                          className="text-xs text-primary-600 hover:text-primary-800 font-medium flex items-center gap-1 cursor-pointer"
+                        >
+                          <Plus size={14} />
+                          Agendar reunión
+                        </button>
+                      )}
+                    </div>
                     {selectedDayReuniones.length === 0 ? (
                       <p className="text-xs text-gray-400 italic bg-gray-50 p-3 rounded-lg border border-gray-100">
                         No hay reuniones agendadas para esta fecha.
@@ -1319,7 +1425,7 @@ const ReunionesCalendarPage: React.FC = () => {
                                 >
                                   {r.completada ? '↩ Reabrir' : '✓ Realizada'}
                                 </button>
-                                {isManagerOrHR && (
+                                {puedeArrastrarReunion(r) && (
                                   <Button
                                     onClick={() => navigate(`/reuniones/${r.id}/editar`)}
                                     variant="secondary"
@@ -1478,7 +1584,7 @@ const ReunionesCalendarPage: React.FC = () => {
                               </div>
                             </div>
 
-                            {isManagerOrHR ? (
+                            {puedeEditarTarea(t) ? (
                               <Button
                                 onClick={() => navigate(`/tareas/${t.id}/editar`)}
                                 variant="secondary"
@@ -1555,33 +1661,33 @@ const ReunionesCalendarPage: React.FC = () => {
                               </div>
                             </div>
 
-                            {isManagerOrHR ? (
-                              <Button
-                                onClick={() => navigate(`/tareas/${t.id}/editar`)}
-                                variant="secondary"
-                                className="text-xs py-1 px-3 shrink-0"
-                              >
-                                Ver / Editar
-                              </Button>
-                            ) : (
-                              <div className="flex items-center gap-2 shrink-0">
-                                {t.estado !== 'COMPLETADA' && (
-                                  <Button
-                                    onClick={async () => {
-                                      try {
-                                        await tareasApi.completar(t.id);
-                                        loadData();
-                                      } catch (err: any) {
-                                        alert(err.response?.data?.error || 'Error al completar la tarea');
-                                      }
-                                    }}
-                                    variant="primary"
-                                    className="text-xs py-1 px-2.5 bg-emerald-600 hover:bg-emerald-700"
-                                  >
-                                    ✓ Completar
-                                  </Button>
-                                )}
-                                {(t.proyecto_id || (t as any).proyecto) && (
+                            <div className="flex items-center gap-2 shrink-0">
+                              {t.estado !== 'COMPLETADA' && !isManagerOrHR && (
+                                <Button
+                                  onClick={async () => {
+                                    try {
+                                      await tareasApi.completar(t.id);
+                                      loadData();
+                                    } catch (err: any) {
+                                      alert(err.response?.data?.error || 'Error al completar la tarea');
+                                    }
+                                  }}
+                                  variant="primary"
+                                  className="text-xs py-1 px-2.5 bg-emerald-600 hover:bg-emerald-700"
+                                >
+                                  ✓ Completar
+                                </Button>
+                              )}
+                              {puedeEditarTarea(t) ? (
+                                <Button
+                                  onClick={() => navigate(`/tareas/${t.id}/editar`)}
+                                  variant="secondary"
+                                  className="text-xs py-1 px-3 shrink-0"
+                                >
+                                  Ver / Editar
+                                </Button>
+                              ) : (
+                                (t.proyecto_id || (t as any).proyecto) && (
                                   <Button
                                     onClick={() => navigate(`/proyectos/${t.proyecto_id || (typeof (t as any).proyecto === 'string' ? (t as any).proyecto : (t as any).proyecto?.id)}/kanban`)}
                                     variant="secondary"
@@ -1589,9 +1695,9 @@ const ReunionesCalendarPage: React.FC = () => {
                                   >
                                     Ver en Tablero
                                   </Button>
-                                )}
-                              </div>
-                            )}
+                                )
+                              )}
+                            </div>
                           </div>
                         ))}
                       </div>
@@ -1865,15 +1971,17 @@ const ReunionesCalendarPage: React.FC = () => {
                 </form>
               )}
 
-              {/* TAB 3: ASIGNAR TAREA RAPIDA (RRHH & GERENTE ONLY) */}
-              {modalTab === 'tarea' && isManagerOrHR && (
+              {/* TAB 3: ASIGNAR TAREA RAPIDA (RRHH, GERENTE Y LÍDER DE PROYECTO) */}
+              {modalTab === 'tarea' && puedeCrearActividadProyecto && (
                 <form onSubmit={handleGuardarTarea} className="space-y-4">
                   <div className="bg-amber-50/80 p-3.5 rounded-lg border border-amber-200 flex items-start gap-2.5">
                     <Briefcase className="text-amber-600 shrink-0 mt-0.5" size={18} />
                     <div className="text-xs text-amber-900">
-                      <strong>Asignación Rápida de Tarea (Rol: {user?.rol})</strong>
+                      <strong>Asignación Rápida de Tarea ({isManagerOrHR ? `Rol: ${user?.rol}` : 'Líder de Proyecto'})</strong>
                       <p className="mt-0.5 text-amber-700">
-                        Crea y asigna una tarea a un integrante del personal estableciendo como fecha límite el <strong>{formattedSelectedDate}</strong>.
+                        {isManagerOrHR
+                          ? <>Crea y asigna una tarea a un integrante del personal estableciendo como fecha límite el <strong>{formattedSelectedDate}</strong>.</>
+                          : <>Asigna una tarea a un integrante involucrado en el proyecto que lideras para el <strong>{formattedSelectedDate}</strong>.</>}
                       </p>
                     </div>
                   </div>
@@ -1885,12 +1993,15 @@ const ReunionesCalendarPage: React.FC = () => {
                       </label>
                       <select
                         value={taskProyectoId}
-                        onChange={e => setTaskProyectoId(e.target.value)}
+                        onChange={e => {
+                          setTaskProyectoId(e.target.value);
+                          if (!isManagerOrHR) setTaskAsignadoAId('');
+                        }}
                         className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-primary-500 focus:outline-none"
                         required
                       >
                         <option value="">Seleccione un proyecto...</option>
-                        {proyectos.map(p => (
+                        {proyectosAsignables.map(p => (
                           <option key={p.id} value={p.id}>
                             {p.nombre}
                           </option>
@@ -1908,10 +2019,19 @@ const ReunionesCalendarPage: React.FC = () => {
                         className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-primary-500 focus:outline-none"
                         required
                       >
-                        <option value="">Seleccione al profesional...</option>
-                        {personalList.map(p => (
-                          <option key={p.id} value={p.id}>
-                            {p.nombre} {p.apellido} ({p.cargo} - {p.rol})
+                        <option value="">Seleccione al integrante...</option>
+                        {(isManagerOrHR
+                          ? personalList.map(p => ({
+                              id: p.id,
+                              label: `${p.nombre} ${p.apellido} (${p.cargo} - ${p.rol})`
+                            }))
+                          : ((proyectosAsignables.find(p => String(p.id) === String(taskProyectoId))?.equipo_asignaciones || []).map((eq: any) => ({
+                              id: String(eq.personal_id || eq.personal?.id || eq.personal),
+                              label: `${eq.personal_nombre || (eq.personal ? `${eq.personal.nombre} ${eq.personal.apellido}` : 'Integrante')} (${eq.personal_cargo || eq.personal?.cargo || 'Equipo'})`
+                            })))
+                        ).map(opt => (
+                          <option key={opt.id} value={opt.id}>
+                            {opt.label}
                           </option>
                         ))}
                       </select>

@@ -1,6 +1,7 @@
 import os
-from rest_framework import viewsets
+from rest_framework import viewsets, status
 from rest_framework.decorators import api_view, permission_classes, action
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from .models import Adjunto, AuditLog, Recordatorio, ConfiguracionEmail, ConfiguracionIA
@@ -148,14 +149,32 @@ class RecordatorioViewSet(viewsets.ModelViewSet):
                 )
 
         headers = self.get_success_headers(serializer.data)
-        data = serializer.data
+        data = dict(serializer.data)
         if aviso_email:
             data['aviso_email'] = aviso_email
         return Response(data, status=status.HTTP_201_CREATED, headers=headers)
 
+    def _verificar_propiedad_recordatorio(self, instance):
+        user = self.request.user
+        if user and (user.is_superuser or user.is_staff):
+            return
+        personal = getattr(user, 'personal', None) if (user and user.is_authenticated) else None
+        if personal and (personal.rol == 'RRHH' or instance.usuario_id == personal.id):
+            return
+        raise PermissionDenied("Solo puedes modificar o eliminar tus propios recordatorios y notas.")
+
+    def perform_update(self, serializer):
+        self._verificar_propiedad_recordatorio(self.get_object())
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        self._verificar_propiedad_recordatorio(instance)
+        instance.delete()
+
     @action(detail=True, methods=['post'])
     def toggle_completado(self, request, pk=None):
         recordatorio = self.get_object()
+        self._verificar_propiedad_recordatorio(recordatorio)
         recordatorio.completado = not recordatorio.completado
         recordatorio.save(update_fields=['completado'])
         return Response({'id': recordatorio.id, 'completado': recordatorio.completado})

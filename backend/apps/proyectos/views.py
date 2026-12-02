@@ -125,15 +125,17 @@ class ProyectoViewSet(viewsets.ModelViewSet):
 
     def get_permissions(self):
         if self.action in [
-            'list', 'retrieve', 'estados_posibles',
+            'list', 'retrieve',
             'kanban', 'mover_tarjeta_kanban',
             'crear_columna_kanban', 'editar_columna_kanban',
             'eliminar_columna_kanban', 'reordenar_columnas_kanban',
+        ]:
+            return [IsAuthenticated()]
+        if self.action in [
+            'health_overview', 'estados_posibles',
             'health_score', 'snapshots', 'snapshots_sugerencias',
             'analizar_minuta', 'dia0'
         ]:
-            return [IsAuthenticated()]
-        if self.action in ['health_overview']:
             return [EsRRHHoGerente()]
         return [EsRRHH()]
 
@@ -316,14 +318,21 @@ class ProyectoViewSet(viewsets.ModelViewSet):
         asegurar_columnas_kanban(proyecto)
 
         puede_editar = False
+        es_lider_o_admin = usuario_es_lider_o_admin(proyecto, request.user)
         columnas = proyecto.columnas_kanban.all().order_by('orden', 'created_at')
 
         columnas_data = []
         personal = getattr(request.user, 'personal', None) if request.user and request.user.is_authenticated else None
+        es_lider_proyecto = bool(
+            personal and (
+                proyecto.lider_proyecto_id == personal.id or
+                proyecto.equipo_asignaciones.filter(personal=personal, es_lider=True).exists()
+            )
+        )
         for col in columnas:
             tareas_col = col.tareas.all().order_by('orden_en_columna', '-created_at')
-            if personal and personal.rol not in ['RRHH', 'GERENTE'] and not puede_editar:
-                tareas_col = tareas_col.filter(asignado_a=personal)
+            if personal and personal.rol not in ['RRHH', 'GERENTE'] and not es_lider_o_admin:
+                tareas_col = tareas_col.filter(asignado_a=personal).exclude(estado='CANCELADA')
             columnas_data.append({
                 'id': str(col.id),
                 'nombre': col.nombre,
@@ -342,11 +351,39 @@ class ProyectoViewSet(viewsets.ModelViewSet):
                 'email': proyecto.lider_proyecto.email,
             }
 
+        equipo_map = {}
+        for eq in proyecto.equipo_asignaciones.select_related('personal').all():
+            p = eq.personal
+            if p and p.activo:
+                equipo_map[str(p.id)] = {
+                    'id': str(p.id),
+                    'nombre': p.nombre,
+                    'apellido': p.apellido,
+                    'cargo': p.cargo,
+                    'rol': p.rol,
+                    'email': p.email,
+                    'es_lider': eq.es_lider or (proyecto.lider_proyecto_id == p.id),
+                }
+        if proyecto.lider_proyecto and proyecto.lider_proyecto.activo and str(proyecto.lider_proyecto.id) not in equipo_map:
+            lp = proyecto.lider_proyecto
+            equipo_map[str(lp.id)] = {
+                'id': str(lp.id),
+                'nombre': lp.nombre,
+                'apellido': lp.apellido,
+                'cargo': lp.cargo,
+                'rol': lp.rol,
+                'email': lp.email,
+                'es_lider': True,
+            }
+
         return Response({
             'proyecto_id': str(proyecto.id),
             'proyecto_nombre': proyecto.nombre,
             'lider_proyecto': lider_info,
             'puede_editar_columnas': puede_editar,
+            'puede_crear_tareas': es_lider_o_admin,
+            'es_lider_proyecto': es_lider_proyecto,
+            'equipo_proyecto': list(equipo_map.values()),
             'columnas': columnas_data
         })
 

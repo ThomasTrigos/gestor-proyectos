@@ -48,11 +48,32 @@ const getEstadoVariant = (estado: string) => {
 };
 
 export default function TareasListPage() {
-  const { data, isLoading, refetch } = useApiQuery<any>(['tareas'], '/tareas/');
   const { user } = useAuth();
   const isRRHH = user?.rol === RolPersonal.RRHH;
   const isGerente = user?.rol === RolPersonal.GERENTE;
   const isNonEmpleado = isRRHH || isGerente;
+
+  const { data, isLoading, refetch } = useApiQuery<any>(
+    ['tareas', isNonEmpleado ? 'all' : 'pendientes'],
+    isNonEmpleado ? '/tareas/' : '/tareas/?solo_pendientes=true'
+  );
+  const { data: proyData } = useApiQuery<any>(['proyectos-lider-tareas'], '/proyectos/');
+  const proyectosLideradosIds = useMemo(() => {
+    if (!user) return new Set<string>();
+    const proys = getResults<any>(proyData);
+    const ids = new Set<string>();
+    proys.forEach((p: any) => {
+      const lid = typeof p.lider_proyecto === 'object' ? p.lider_proyecto?.id : (p.lider_proyecto || p.lider_proyecto_id);
+      const esLiderEq = (p.equipo_asignaciones || []).some(
+        (eq: any) => String(eq.personal_id || eq.personal?.id || eq.personal) === String(user.id) && eq.es_lider
+      );
+      if ((lid && String(lid) === String(user.id)) || esLiderEq) {
+        ids.add(String(p.id));
+      }
+    });
+    return ids;
+  }, [proyData, user]);
+  const esLiderAlgunProyecto = proyectosLideradosIds.size > 0;
 
   const [completandoId, setCompletandoId] = useState<string | null>(null);
 
@@ -80,7 +101,7 @@ export default function TareasListPage() {
       await tareasApi.completar(tareaId);
       refetch();
 
-      if (t && (t.proyecto_id || t.proyecto)) {
+      if (isNonEmpleado && t && (t.proyecto_id || t.proyecto)) {
         const projId = t.proyecto_id || (typeof t.proyecto === 'object' ? (t.proyecto as any).id : t.proyecto);
         const projNombre = t.proyecto_nombre || (typeof t.proyecto === 'object' ? (t.proyecto as any).nombre : 'Proyecto');
         setTareaProyecto({ id: String(projId), nombre: projNombre, titulo: t.titulo });
@@ -389,7 +410,7 @@ export default function TareasListPage() {
                 {completandoId === item.id ? '...' : '✓ Completar'}
               </button>
             )}
-            {(isRRHH || isGerente) ? (
+            {(isRRHH || isGerente || proyectosLideradosIds.has(String(item.proyecto_id || (typeof item.proyecto === 'object' ? (item.proyecto as any)?.id : item.proyecto)))) ? (
               <Link
                 to={`/tareas/${item.id}/editar`}
                 className="text-primary-600 hover:text-primary-900 font-medium text-xs"
@@ -443,7 +464,7 @@ export default function TareasListPage() {
               <span>Ver en Calendario</span>
             </Button>
           </Link>
-          {isRRHH && (
+          {(isNonEmpleado || esLiderAlgunProyecto) && (
             <Link to="/tareas/nueva">
               <Button variant="primary">+ Asignar Nueva Tarea</Button>
             </Link>

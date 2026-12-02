@@ -1,12 +1,31 @@
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework.permissions import IsAuthenticated
 from .models import Tarea
 from .serializers import TareaSerializer, TareaConfirmacionSerializer
 from apps.personal.authentication import TokenConfirmacionAuthentication
 from apps.personal.permissions import EsRRHH, EsRRHHoGerente
+
+
+def _es_lider_proyecto(proyecto, personal) -> bool:
+    if not proyecto or not personal:
+        return False
+    if proyecto.lider_proyecto_id == personal.id:
+        return True
+    return proyecto.equipo_asignaciones.filter(personal=personal, es_lider=True).exists()
+
+
+def _es_integrante_proyecto(proyecto, personal_obj) -> bool:
+    if not proyecto or not personal_obj:
+        return False
+    if proyecto.lider_proyecto_id == personal_obj.id:
+        return True
+    return proyecto.equipo_asignaciones.filter(personal=personal_obj).exists()
+
 
 class TareaViewSet(viewsets.ModelViewSet):
     queryset = Tarea.objects.all().order_by('-created_at')
@@ -22,28 +41,33 @@ class TareaViewSet(viewsets.ModelViewSet):
             proyecto__empresa__eliminado=False,
         ).order_by('-created_at')
         user = self.request.user
-        if user and user.is_authenticated:
+        if user and user.is_authenticated and not (user.is_superuser or user.is_staff):
             personal = getattr(user, 'personal', None)
-            if personal and personal.rol not in ['RRHH', 'GERENTE']:
-                qs = qs.filter(asignado_a=personal)
+            if not personal:
+                return qs.none()
+            if personal.rol not in ['RRHH', 'GERENTE']:
+                qs = qs.filter(
+                    Q(asignado_a=personal) |
+                    Q(proyecto__lider_proyecto=personal) |
+                    Q(proyecto__equipo_asignaciones__personal=personal, proyecto__equipo_asignaciones__es_lider=True)
+                ).exclude(estado='CANCELADA').distinct()
+        if self.request.query_params.get('solo_pendientes') == 'true':
+            qs = qs.exclude(estado__in=['COMPLETADA', 'CANCELADA'])
         return qs
 
-
     def get_permissions(self):
-        if self.action in ['list', 'retrieve', 'completar', 'cambiar_estado']:
+        if self.action in ['list', 'retrieve', 'completar', 'cambiar_estado', 'create', 'update', 'partial_update']:
             return [IsAuthenticated()]
-        if self.action in ['update', 'partial_update', 'create']:
-            return [EsRRHHoGerente()]
         return [EsRRHH()]
 
     @action(detail=True, methods=['post'], permission_classes=[IsAuthenticated])
     def completar(self, request, pk=None):
         tarea = self.get_object()
         personal = getattr(request.user, 'personal', None) if request.user.is_authenticated else None
-        if personal and personal.rol not in ['RRHH', 'GERENTE']:
-            if tarea.asignado_a_id != personal.id and (not tarea.proyecto or tarea.proyecto.lider_proyecto_id != personal.id):
+        if personal and personal.rol not in ['RRHH', 'GERENTE'] and not (request.user.is_superuser or request.user.is_staff):
+            if tarea.asignado_a_id != personal.id and not _es_lider_proyecto(tarea.proyecto, personal):
                 return Response({'error': 'No tienes permiso para modificar esta tarea.'}, status=status.HTTP_403_FORBIDDEN)
-        
+
         tarea.estado = 'COMPLETADA'
         tarea.fecha_completada = timezone.now()
         if tarea.proyecto:
@@ -57,27 +81,61 @@ class TareaViewSet(viewsets.ModelViewSet):
     def cambiar_estado(self, request, pk=None):
         tarea = self.get_object()
         personal = getattr(request.user, 'personal', None) if request.user.is_authenticated else None
-        if personal and personal.rol not in ['RRHH', 'GERENTE']:
-            if tarea.asignado_a_id != personal.id and (not tarea.proyecto or tarea.proyecto.lider_proyecto_id != personal.id):
+        if personal and personal.rol not in ['RRHH', 'GERENTE'] and not (request.user.is_superuser or request.user.is_staff):
+            if tarea.asignado_a_id != personal.id and not _es_lider_proyecto(tarea.proyecto, personal):
                 return Response({'error': 'No tienes permiso para modificar esta tarea.'}, status=status.HTTP_403_FORBIDDEN)
-        
+
         nuevo_estado = request.data.get('estado')
         if nuevo_estado not in ['PENDIENTE', 'EN_PROGRESO', 'COMPLETADA', 'CANCELADA']:
             return Response({'error': 'Estado no válido.'}, status=status.HTTP_400_BAD_REQUEST)
-            
+
         tarea.estado = nuevo_estado
         if nuevo_estado == 'COMPLETADA':
             tarea.fecha_completada = timezone.now()
         elif nuevo_estado == 'EN_PROGRESO' and not tarea.fecha_inicio_trabajo:
             tarea.fecha_inicio_trabajo = timezone.now()
-            
+
         if tarea.proyecto:
             col = tarea.proyecto.columnas_kanban.filter(estado_asociado=nuevo_estado).order_by('orden').first()
             if col:
                 tarea.columna_kanban = col
-                
+
         tarea.save()
         return Response(TareaSerializer(tarea).data)
+
+    def _validar_permisos_escritura_empleado(self, proyecto, asignado_a, instance=None, validated_data=None):
+        user = self.request.user
+        if not user or not user.is_authenticated:
+            raise PermissionDenied("Autenticación requerida.")
+        if user.is_superuser or user.is_staff:
+            return
+        personal = getattr(user, 'personal', None)
+        if not personal:
+            raise PermissionDenied("Perfil de personal no encontrado.")
+        if personal.rol in ['RRHH', 'GERENTE']:
+            return
+
+        # Rol EMPLEADO: debe ser líder del proyecto
+        if not proyecto or not _es_lider_proyecto(proyecto, personal):
+            raise PermissionDenied("Solo RRHH, Gerencia o el Líder de este proyecto pueden crear o editar tareas.")
+
+        if not asignado_a or not _es_integrante_proyecto(proyecto, asignado_a):
+            raise PermissionDenied(
+                "Como Líder de Proyecto solo puedes asignar tareas a integrantes involucrados en este proyecto."
+            )
+
+        # Si es edición y la tarea fue impuesta al propio líder por otra persona, no puede reprogramar sus fechas
+        if instance is not None and validated_data is not None:
+            impuesta_por_otro = (
+                instance.asignado_por_id is not None
+                and instance.asignado_por_id != personal.id
+                and instance.asignado_a_id == personal.id
+            )
+            if impuesta_por_otro:
+                cambio_inicio = 'fecha_inicio' in validated_data and validated_data['fecha_inicio'] != instance.fecha_inicio
+                cambio_limite = 'fecha_limite' in validated_data and validated_data['fecha_limite'] != instance.fecha_limite
+                if cambio_inicio or cambio_limite:
+                    raise PermissionDenied("No puedes reprogramar fechas de una tarea impuesta por otra persona.")
 
     def perform_create(self, serializer):
         from apps.core.middleware import get_current_user
@@ -86,10 +144,14 @@ class TareaViewSet(viewsets.ModelViewSet):
         from apps.core.services.icalendar_service import generar_ics_tarea
         from apps.proyectos.models import ProyectoEquipo
         from apps.proyectos.views import asegurar_columnas_kanban
-        
-        user = get_current_user()
+
+        proyecto = serializer.validated_data.get('proyecto')
+        asignado_a = serializer.validated_data.get('asignado_a')
+        self._validar_permisos_escritura_empleado(proyecto, asignado_a)
+
+        user = self.request.user if (self.request and self.request.user.is_authenticated) else get_current_user()
         personal = get_personal_from_user(user)
-        
+
         tarea = serializer.save(asignado_por=personal)
 
         # 1. Si la tarea pertenece a un proyecto y tiene un asignado, auto-incorporarlo al equipo del proyecto
@@ -123,6 +185,14 @@ class TareaViewSet(viewsets.ModelViewSet):
     def perform_update(self, serializer):
         from apps.proyectos.models import ProyectoEquipo
         from apps.proyectos.views import asegurar_columnas_kanban
+
+        instance = serializer.instance
+        proyecto_dest = serializer.validated_data.get('proyecto', instance.proyecto)
+        asignado_dest = serializer.validated_data.get('asignado_a', instance.asignado_a)
+        # Si es EMPLEADO también validar sobre el proyecto origen de la tarea
+        if instance.proyecto and proyecto_dest != instance.proyecto:
+            self._validar_permisos_escritura_empleado(instance.proyecto, instance.asignado_a)
+        self._validar_permisos_escritura_empleado(proyecto_dest, asignado_dest, instance=instance, validated_data=serializer.validated_data)
 
         tarea = serializer.save()
 

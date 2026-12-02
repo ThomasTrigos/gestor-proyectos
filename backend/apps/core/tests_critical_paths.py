@@ -433,32 +433,27 @@ class CriticalPath3FinancialIsolationTests(BaseCriticalPathTestCase):
             phs=85,
         )
 
-    def test_empleado_y_lider_bloqueados_en_financiacion_y_montos_redactados_en_phs(self):
-        """Ni un empleado ni un líder técnico (rol EMPLEADO) pueden ver presupuestos ni montos cobrados."""
+    def test_empleado_y_lider_bloqueados_en_financiacion_y_en_health_score_e_historial(self):
+        """Ni un empleado ni un líder técnico (rol EMPLEADO) pueden ver finanzas, Health Score (PHS) ni historial de estados."""
         for u in (self.user_empleado, self.user_lider):
             self.client.force_authenticate(user=u)
             self.assertEqual(self.client.get('/api/financiacion/').status_code, 403)
             self.assertEqual(self.client.get('/api/cuotas/').status_code, 403)
             self.assertEqual(self.client.get('/api/metricas/resumen-financiero/').status_code, 403)
 
-            # En endpoints PHS del proyecto, presupuesto_base y ac deben venir enmascarados (None)
-            res_d0 = self.client.get(f'/api/proyectos/{self.proyecto.id}/dia0/')
-            self.assertEqual(res_d0.status_code, 200)
-            self.assertIsNone(res_d0.data['presupuesto_base'])
+            # Endpoints de PHS y estados posibles bloqueados con 403 para EMPLEADO
+            self.assertEqual(self.client.get(f'/api/proyectos/{self.proyecto.id}/dia0/').status_code, 403)
+            self.assertEqual(self.client.get(f'/api/proyectos/{self.proyecto.id}/snapshots-sugerencias/').status_code, 403)
+            self.assertEqual(self.client.get(f'/api/proyectos/{self.proyecto.id}/snapshots/').status_code, 403)
+            self.assertEqual(self.client.get(f'/api/proyectos/{self.proyecto.id}/health-score/').status_code, 403)
+            self.assertEqual(self.client.get(f'/api/proyectos/{self.proyecto.id}/estados_posibles/').status_code, 403)
 
-            res_sug = self.client.get(f'/api/proyectos/{self.proyecto.id}/snapshots-sugerencias/')
-            self.assertEqual(res_sug.status_code, 200)
-            self.assertIsNone(res_sug.data['ac'])
-
-            res_snaps = self.client.get(f'/api/proyectos/{self.proyecto.id}/snapshots/')
-            self.assertEqual(res_snaps.status_code, 200)
-            self.assertIsNone(res_snaps.data[0]['ac'])
-
-            res_hs = self.client.get(f'/api/proyectos/{self.proyecto.id}/health-score/')
-            self.assertEqual(res_hs.status_code, 200)
-            self.assertIsNone(res_hs.data['ultimo_snapshot']['ac'])
-            # Pero sí conserva el indicador adimensional PHS
-            self.assertEqual(res_hs.data['phs_actual'], 85)
+            # En el detalle del proyecto, PHS e historial de estados quedan ocultos para EMPLEADO
+            res_proy = self.client.get(f'/api/proyectos/{self.proyecto.id}/')
+            self.assertEqual(res_proy.status_code, 200)
+            self.assertIsNone(res_proy.data['phs_actual'])
+            self.assertIsNone(res_proy.data['nivel_riesgo_actual'])
+            self.assertEqual(res_proy.data['estados'], [])
 
     def test_gerente_lee_montos_exactos_bimonetarios_pero_no_modifica_planes(self):
         """GERENTE visualiza montos reales en PHS y finanzas ARS/USD sin poder crear/borrar acuerdos."""
@@ -728,3 +723,152 @@ class CriticalPath6FileUploadEdgeCasesTests(BaseCriticalPathTestCase):
         docx_corrupto = SimpleUploadedFile('corrupto.docx', b'esto no es un zip valido', content_type='application/vnd.openxmlformats-officedocument.wordprocessingml.document')
         res_docx_bad = self.client.post('/api/reuniones/analizar-transcripcion/', {'archivo': docx_corrupto}, format='multipart')
         self.assertEqual(res_docx_bad.status_code, 400)
+
+
+# ==============================================================================
+# CAMINO CRÍTICO 7: RECORDATORIOS PROPIOS, LÍDER DE PROYECTO, ARRASTRE Y AVISOS
+# ==============================================================================
+class CriticalPath7LiderRecordatoriosCalendarioTests(BaseCriticalPathTestCase):
+    def test_empleado_guarda_y_gestiona_sus_recordatorios_y_notas_propias(self):
+        """Un empleado puede guardar, completar y reprogramar sus notas propias con aislamiento total."""
+        self.client.force_authenticate(user=self.user_empleado)
+        hoy = str(timezone.localdate() + timedelta(days=2))
+        res_create = self.client.post('/api/recordatorios/', {
+            'titulo': 'Revisar PR de autenticación',
+            'descripcion': 'Verificar cobertura de tests antes de la daily',
+            'fecha': hoy,
+            'hora': '09:30',
+            'prioridad': 'ALTA',
+            'enviar_email_futuro': False,
+        }, format='json')
+        self.assertEqual(res_create.status_code, 201)
+        rec_id = res_create.data['id']
+
+        # Reprogramar su propio recordatorio (Drag & Drop)
+        nueva_fecha = str(timezone.localdate() + timedelta(days=4))
+        res_patch = self.client.patch(f'/api/recordatorios/{rec_id}/', {'fecha': nueva_fecha}, format='json')
+        self.assertEqual(res_patch.status_code, 200)
+        self.assertEqual(res_patch.data['fecha'], nueva_fecha)
+
+        # Otro empleado no ve ni puede modificar la nota ajena
+        self.client.force_authenticate(user=self.user_externo)
+        res_list = self.client.get('/api/recordatorios/')
+        resultados = res_list.data.get('results', res_list.data)
+        self.assertEqual(len(resultados), 0)
+        self.assertEqual(self.client.patch(f'/api/recordatorios/{rec_id}/', {'titulo': 'Intruso'}).status_code, 404)
+
+    def test_lider_proyecto_asigna_tareas_y_reuniones_solo_en_su_proyecto_e_integrantes(self):
+        """El Líder (EMPLEADO) crea tareas y reuniones para su equipo, pero no fuera de su proyecto."""
+        otro_proyecto = Proyecto.objects.create(
+            nombre='Proyecto Ajeno',
+            descripcion='Liderado por otro',
+            empresa=self.empresa,
+            tipo_servicio=['CONSULTORIA'],
+            lider_proyecto=self.empleado_ajeno,
+        )
+        ProyectoEquipo.objects.get_or_create(proyecto=otro_proyecto, personal=self.lider, defaults={'es_lider': False})
+
+        self.client.force_authenticate(user=self.user_lider)
+
+        # 1. Crear tarea para integrante del proyecto que lidera -> 201
+        res_tarea_ok = self.client.post('/api/tareas/', {
+            'proyecto': str(self.proyecto.id),
+            'asignado_a': str(self.empleado.id),
+            'titulo': 'Maquetar vista de pendientes',
+            'descripcion': 'Solo tareas activas',
+            'prioridad': 'ALTA',
+            'fecha_limite': str(timezone.localdate() + timedelta(days=7)),
+        }, format='json')
+        self.assertEqual(res_tarea_ok.status_code, 201)
+
+        # 2. Intentar asignar tarea en su proyecto a empleado NO involucrado en el proyecto -> 403
+        res_tarea_ajeno = self.client.post('/api/tareas/', {
+            'proyecto': str(self.proyecto.id),
+            'asignado_a': str(self.empleado_ajeno.id),
+            'titulo': 'Asignación fuera de equipo',
+            'descripcion': 'No permitido',
+            'prioridad': 'MEDIA',
+            'fecha_limite': str(timezone.localdate() + timedelta(days=7)),
+        }, format='json')
+        self.assertEqual(res_tarea_ajeno.status_code, 403)
+
+        # 3. Intentar crear tarea en proyecto donde es miembro común pero NO líder -> 403
+        res_tarea_otro_proy = self.client.post('/api/tareas/', {
+            'proyecto': str(otro_proyecto.id),
+            'asignado_a': str(self.lider.id),
+            'titulo': 'No soy líder aquí',
+            'descripcion': 'No permitido',
+            'prioridad': 'MEDIA',
+            'fecha_limite': str(timezone.localdate() + timedelta(days=7)),
+        }, format='json')
+        self.assertEqual(res_tarea_otro_proy.status_code, 403)
+
+        # 4. Crear reunión en el proyecto que lidera con integrantes del proyecto -> 201
+        inicio_str = (timezone.now() + timedelta(days=3)).strftime('%Y-%m-%dT10:00:00Z')
+        res_reun_ok = self.client.post('/api/reuniones/', {
+            'proyecto': str(self.proyecto.id),
+            'titulo': 'Sincronización Técnica Sprint',
+            'tipo_reunion': 'VIRTUAL',
+            'fecha_hora_inicio': inicio_str,
+            'participantes_internos_ids': [str(self.empleado.id)],
+        }, format='json')
+        self.assertEqual(res_reun_ok.status_code, 201)
+        self.assertEqual(res_reun_ok.data['creado_por'], str(self.lider.id))
+
+        # 5. Intentar crear reunión general sin proyecto -> 403
+        res_reun_sin_proy = self.client.post('/api/reuniones/', {
+            'proyecto': None,
+            'titulo': 'Reunión General No Autorizada',
+            'tipo_reunion': 'VIRTUAL',
+            'fecha_hora_inicio': inicio_str,
+        }, format='json')
+        self.assertEqual(res_reun_sin_proy.status_code, 403)
+
+    def test_bloqueo_arrastre_reunion_impuesta_y_notificacion_al_modificar(self):
+        """Nadie puede arrastrar/editar reuniones impuestas por otros; al modificar el autor, se notifica a los involucrados."""
+        from django.core import mail
+
+        # RRHH convoca una reunión para el proyecto
+        self.client.force_authenticate(user=self.user_rrhh)
+        inicio_orig = (timezone.now() + timedelta(days=2)).replace(microsecond=0)
+        res_crear = self.client.post('/api/reuniones/', {
+            'proyecto': str(self.proyecto.id),
+            'titulo': ' Comité Operativo Obligatorio',
+            'tipo_reunion': 'VIRTUAL',
+            'ubicacion': 'Google Meet Sala 1',
+            'fecha_hora_inicio': inicio_orig.isoformat(),
+            'participantes_internos_ids': [str(self.lider.id), str(self.empleado.id)],
+            'participantes_externos_datos': [{'nombre': 'Cliente PO', 'email': 'po@techsol.com'}],
+        }, format='json')
+        self.assertEqual(res_crear.status_code, 201)
+        reunion_id = res_crear.data['id']
+        mail.outbox.clear()
+
+        # Ni el empleado ni el líder ni el gerente pueden arrastrar/reprogramar una reunión impuesta por RRHH
+        nuevo_inicio = (inicio_orig + timedelta(days=1)).isoformat()
+        for u_no_autor in (self.user_empleado, self.user_lider, self.user_gerente):
+            self.client.force_authenticate(user=u_no_autor)
+            res_drag = self.client.patch(f'/api/reuniones/{reunion_id}/', {
+                'fecha_hora_inicio': nuevo_inicio,
+            }, format='json')
+            self.assertEqual(res_drag.status_code, 403)
+
+        # RRHH (autor) reprograma la reunión -> 200 + envío de correos + avisos internos a los involucrados
+        self.client.force_authenticate(user=self.user_rrhh)
+        res_mod = self.client.patch(f'/api/reuniones/{reunion_id}/', {
+            'fecha_hora_inicio': nuevo_inicio,
+            'ubicacion': 'Zoom Link Actualizado',
+        }, format='json')
+        self.assertEqual(res_mod.status_code, 200)
+
+        destinatarios_email = {dest for m in mail.outbox for dest in m.to}
+        self.assertIn(self.lider.email, destinatarios_email)
+        self.assertIn(self.empleado.email, destinatarios_email)
+        self.assertIn('po@techsol.com', destinatarios_email)
+
+        avisos_internos = Recordatorio.objects.filter(
+            usuario__in=[self.lider, self.empleado],
+            titulo__icontains='Reunión modificada',
+        )
+        self.assertEqual(avisos_internos.count(), 2)
+

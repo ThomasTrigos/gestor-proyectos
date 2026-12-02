@@ -1,12 +1,13 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { reunionesApi } from '../../api/reuniones';
 import { proyectosApi } from '../../api/proyectos';
 import { personalApi } from '../../api/personal';
 import {
-  Proyecto, Personal, TipoReunion,
+  Proyecto, Personal, TipoReunion, RolPersonal,
   TIPO_REUNION_LABELS
 } from '../../types';
+import { useAuth } from '../../hooks/useAuth';
 import Button from '../../components/ui/Button';
 import Input from '../../components/ui/Input';
 import TextArea from '../../components/ui/TextArea';
@@ -28,20 +29,26 @@ interface ParticipanteExtForm {
 
 export default function ReunionFormPage() {
   const { id } = useParams();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const isRRHH = user?.rol === RolPersonal.RRHH;
+  const isManagerOrHR = isRRHH || user?.rol === RolPersonal.GERENTE;
   const isEditing = !!id;
+  const initialProyecto = searchParams.get('proyecto') || '';
+  const initialFecha = searchParams.get('fecha') || '';
 
-  const [loading, setLoading] = useState(isEditing);
+  const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [proyectos, setProyectos] = useState<Proyecto[]>([]);
   const [personalList, setPersonalList] = useState<Personal[]>([]);
 
   const [formData, setFormData] = useState({
-    proyecto: '',
+    proyecto: initialProyecto,
     titulo: '',
     tipo_reunion: TipoReunion.VIRTUAL,
     descripcion: '',
-    fecha_hora_inicio: '',
+    fecha_hora_inicio: initialFecha ? `${initialFecha}T10:00` : '',
     fecha_hora_fin: '',
     ubicacion: '',
     acta: '',
@@ -80,16 +87,44 @@ export default function ReunionFormPage() {
   useEffect(() => {
     const loadData = async () => {
       try {
-        const [proyRes, persRes] = await Promise.all([
-          proyectosApi.getAll(),
-          personalApi.getAll()
-        ]);
-        setProyectos(proyRes);
-        setPersonalList(persRes);
+        const proyRes = await proyectosApi.getAll();
+        let proyectosDisponibles = proyRes || [];
+
+        if (isManagerOrHR) {
+          const persRes = await personalApi.getAll();
+          setPersonalList(persRes || []);
+        } else if (user) {
+          proyectosDisponibles = proyectosDisponibles.filter((p: any) => {
+            const lid = typeof p.lider_proyecto === 'object' ? p.lider_proyecto?.id : (p.lider_proyecto || p.lider_proyecto_id);
+            const esLiderEq = (p.equipo_asignaciones || []).some(
+              (eq: any) => String(eq.personal_id || eq.personal?.id || eq.personal) === String(user.id) && eq.es_lider
+            );
+            return (lid && String(lid) === String(user.id)) || esLiderEq;
+          });
+          if (proyectosDisponibles.length === 0) {
+            alert('Solo RRHH, Gerencia o un Líder de Proyecto pueden crear o editar reuniones.');
+            navigate('/reuniones', { replace: true });
+            return;
+          }
+        }
+
+        setProyectos(proyectosDisponibles);
+        if (!isEditing && !initialProyecto && !isManagerOrHR && proyectosDisponibles.length > 0) {
+          setFormData(prev => ({ ...prev, proyecto: proyectosDisponibles[0].id }));
+        }
 
         if (isEditing) {
           const r = await reunionesApi.getById(id!);
-          const intIds = r.participantes_internos?.map(pi => pi.personal_id || (pi.personal as any)?.id || pi.personal) || [];
+          if (!isRRHH) {
+            const noAutorizadaEmpleado = !isManagerOrHR && String(r.creado_por || '') !== String(user?.id || '');
+            const noAutorizadaGerente = isManagerOrHR && r.creado_por && String(r.creado_por) !== String(user?.id || '');
+            if (noAutorizadaEmpleado || noAutorizadaGerente) {
+              alert('No puedes editar reuniones impuestas o creadas por otras personas.');
+              navigate('/reuniones', { replace: true });
+              return;
+            }
+          }
+          const intIds = r.participantes_internos?.map(pi => String(pi.personal_id || (pi.personal as any)?.id || pi.personal)) || [];
           const extList = r.participantes_externos?.map(pe => ({
             nombre: pe.nombre,
             email: pe.email || '',
@@ -98,7 +133,7 @@ export default function ReunionFormPage() {
           })) || [];
 
           setFormData({
-            proyecto: r.proyecto_id || (r.proyecto as any) || '',
+            proyecto: String(r.proyecto_id || (typeof r.proyecto === 'object' ? (r.proyecto as any)?.id : r.proyecto) || ''),
             titulo: r.titulo || '',
             tipo_reunion: r.tipo_reunion || TipoReunion.VIRTUAL,
             descripcion: r.descripcion || '',
@@ -120,10 +155,23 @@ export default function ReunionFormPage() {
       }
     };
     loadData();
-  }, [id, isEditing]);
+  }, [id, isEditing, isManagerOrHR, isRRHH, user, initialProyecto, navigate]);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
-    setFormData(prev => ({ ...prev, [e.target.name]: e.target.value }));
+    const { name, value } = e.target;
+    if (name === 'proyecto' && !isManagerOrHR) {
+      const proySel = proyectos.find(p => String(p.id) === String(value));
+      const idsPermitidos = new Set(
+        (proySel?.equipo_asignaciones || []).map((eq: any) => String(eq.personal_id || eq.personal?.id || eq.personal))
+      );
+      setFormData(prev => ({
+        ...prev,
+        proyecto: value,
+        participantes_internos_ids: prev.participantes_internos_ids.filter(pid => idsPermitidos.has(String(pid)))
+      }));
+      return;
+    }
+    setFormData(prev => ({ ...prev, [name]: value }));
   };
 
   const handleInternoToggle = (pid: string) => {
@@ -166,6 +214,10 @@ export default function ReunionFormPage() {
     e.preventDefault();
     if (!formData.fecha_hora_inicio) {
       alert('Complete el campo obligatorio: Fecha/Hora de Inicio.');
+      return;
+    }
+    if (!isManagerOrHR && !formData.proyecto) {
+      alert('Como Líder de Proyecto debes seleccionar el proyecto al que pertenece la reunión.');
       return;
     }
 
@@ -213,6 +265,11 @@ export default function ReunionFormPage() {
         <p className="text-sm text-gray-500 mt-1">
           Coordinación con clientes y equipo con generación automática de evento iCalendar (.ics) y envío de invitaciones por email.
         </p>
+        {isEditing && (
+          <div className="mt-3 p-3 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900 font-medium">
+            🔔 Al modificar el horario, ubicación, detalles o participantes de esta reunión, se enviará una notificación automática a todos los involucrados.
+          </div>
+        )}
       </div>
 
       <form onSubmit={handleSubmit} className="space-y-6">
@@ -232,16 +289,19 @@ export default function ReunionFormPage() {
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
                 <label className="block text-sm font-medium text-gray-700 mb-1">
-                  Proyecto (Opcional)
+                  {isManagerOrHR ? 'Proyecto (Opcional)' : 'Proyecto Liderado *'}
                 </label>
                 <Select
                   name="proyecto"
                   value={formData.proyecto}
                   onChange={handleChange}
                   options={[
-                    { value: '', label: 'Sin asignar a ningún proyecto (Reunión general)' },
+                    ...(isManagerOrHR
+                      ? [{ value: '', label: 'Sin asignar a ningún proyecto (Reunión general)' }]
+                      : [{ value: '', label: 'Seleccione un proyecto que lidera...' }]),
                     ...proyectos.map(p => ({ value: p.id, label: p.nombre }))
                   ]}
+                  required={!isManagerOrHR}
                 />
               </div>
 
@@ -294,31 +354,58 @@ export default function ReunionFormPage() {
         <Card className="p-6">
           <h2 className="text-lg font-semibold mb-2 text-gray-800">Participantes de Nuestra Empresa</h2>
           <p className="text-sm text-gray-500 mb-4">
-            Seleccione quiénes deben participar internamente (recibirán invitación con .ics):
+            {isManagerOrHR
+              ? 'Seleccione quiénes deben participar internamente (recibirán invitación con .ics):'
+              : 'Seleccione los integrantes del proyecto que deben participar en la reunión:'}
           </p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 max-h-48 overflow-y-auto p-2 border rounded-lg bg-gray-50">
-            {personalList.map(p => {
-              const isSelected = formData.participantes_internos_ids.includes(p.id);
-              return (
-                <label
-                  key={p.id}
-                  className={`flex items-center p-2.5 border rounded cursor-pointer transition-colors bg-white ${
-                    isSelected ? 'border-primary-500 bg-primary-50' : 'border-gray-200 hover:bg-gray-50'
-                  }`}
-                >
-                  <input
-                    type="checkbox"
-                    checked={isSelected}
-                    onChange={() => handleInternoToggle(p.id)}
-                    className="h-4 w-4 text-primary-600 focus:ring-primary-500 border-gray-300 rounded mr-3"
-                  />
-                  <div className="text-sm">
-                    <div className="font-medium text-gray-900">{p.nombre} {p.apellido}</div>
-                    <div className="text-xs text-gray-500">{p.cargo} • {p.email}</div>
-                  </div>
-                </label>
-              );
-            })}
+            {(() => {
+              const proySel = proyectos.find(p => String(p.id) === String(formData.proyecto));
+              const candidatosInternos = isManagerOrHR
+                ? personalList.map(p => ({
+                    id: String(p.id),
+                    nombreCompleto: `${p.nombre} ${p.apellido}`,
+                    cargo: p.cargo,
+                    email: p.email
+                  }))
+                : (proySel?.equipo_asignaciones || []).map((eq: any) => ({
+                    id: String(eq.personal_id || eq.personal?.id || eq.personal),
+                    nombreCompleto: eq.personal_nombre || (eq.personal ? `${eq.personal.nombre} ${eq.personal.apellido}` : 'Integrante'),
+                    cargo: eq.personal_cargo || eq.personal?.cargo || 'Equipo',
+                    email: eq.personal_email || eq.personal?.email || ''
+                  }));
+
+              if (candidatosInternos.length === 0) {
+                return (
+                  <p className="text-xs text-gray-500 italic col-span-2 py-2 text-center">
+                    {formData.proyecto ? 'No hay integrantes cargados en este proyecto.' : 'Seleccione primero un proyecto para ver sus integrantes.'}
+                  </p>
+                );
+              }
+
+              return candidatosInternos.map(p => {
+                const isSelected = formData.participantes_internos_ids.includes(p.id);
+                return (
+                  <label
+                    key={p.id}
+                    className={`flex items-center p-2.5 border rounded cursor-pointer transition-colors bg-white ${
+                      isSelected ? 'border-primary-500 bg-primary-50' : 'border-gray-200 hover:bg-gray-50'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={isSelected}
+                      onChange={() => handleInternoToggle(p.id)}
+                      className="h-4 w-4 text-primary-600 focus:ring-primary-500 border-gray-300 rounded mr-3"
+                    />
+                    <div className="text-sm">
+                      <div className="font-medium text-gray-900">{p.nombreCompleto}</div>
+                      <div className="text-xs text-gray-500">{p.cargo}{p.email ? ` • ${p.email}` : ''}</div>
+                    </div>
+                  </label>
+                );
+              });
+            })()}
           </div>
         </Card>
 

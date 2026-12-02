@@ -7,9 +7,10 @@ import {
 import { kanbanApi } from '../../api/kanban';
 import { personalApi } from '../../api/personal';
 import client from '../../api/client';
+import { useAuth } from '../../hooks/useAuth';
 import { 
   KanbanBoardData, KanbanColumnaConTareas, Tarea, PrioridadTarea, 
-  PRIORIDAD_COLORS, PRIORIDAD_LABELS, Personal,
+  PRIORIDAD_COLORS, PRIORIDAD_LABELS, Personal, RolPersonal,
   ESTADO_PROYECTO_COLORS, ESTADO_PROYECTO_LABELS, EstadoProyectoEnum
 } from '../../types';
 
@@ -30,6 +31,8 @@ const COLOR_CLASSES: Record<string, { border: string; bg: string; text: string; 
 };
 
 export const ProyectoKanban: React.FC<ProyectoKanbanProps> = ({ proyectoId, onActualizar }) => {
+  const { user } = useAuth();
+  const isManagerOrHR = user?.rol === RolPersonal.RRHH || user?.rol === RolPersonal.GERENTE;
   const [board, setBoard] = useState<KanbanBoardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -54,8 +57,10 @@ export const ProyectoKanban: React.FC<ProyectoKanbanProps> = ({ proyectoId, onAc
 
   useEffect(() => {
     cargarTablero();
-    personalApi.getAll().then(data => setPersonalList(data || [])).catch(() => {});
-  }, [proyectoId]);
+    if (isManagerOrHR) {
+      personalApi.getAll().then(data => setPersonalList(data || [])).catch(() => {});
+    }
+  }, [proyectoId, isManagerOrHR]);
 
   const cargarTablero = async () => {
     try {
@@ -214,14 +219,16 @@ export const ProyectoKanban: React.FC<ProyectoKanbanProps> = ({ proyectoId, onAc
 
         {/* Acciones y Filtros */}
         <div className="flex flex-wrap items-center gap-2">
-          {/* Botón Añadir Tarea al Tablero */}
-          <button
-            onClick={() => abrirModalCrearTarea()}
-            className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold shadow-sm transition flex items-center gap-1.5 cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-            <span>+ Nueva Tarea</span>
-          </button>
+          {/* Botón Añadir Tarea al Tablero (RRHH, Gerencia o Líder del Proyecto) */}
+          {board.puede_crear_tareas && (
+            <button
+              onClick={() => abrirModalCrearTarea()}
+              className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold shadow-sm transition flex items-center gap-1.5 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>+ Nueva Tarea</span>
+            </button>
+          )}
 
           {/* Filtro de Prioridad */}
           <div className="flex items-center gap-1 text-xs text-gray-600 bg-gray-50 border border-gray-200 rounded-lg px-2.5 py-1.5">
@@ -364,15 +371,17 @@ export const ProyectoKanban: React.FC<ProyectoKanbanProps> = ({ proyectoId, onAc
                 </Droppable>
 
                 {/* Botón rápido Añadir Tarea en esta columna */}
-                <div className="p-2 pt-0">
-                  <button
-                    onClick={() => abrirModalCrearTarea(col.id)}
-                    className="w-full py-1.5 px-3 border border-dashed border-gray-300 hover:border-indigo-400 hover:bg-white text-gray-500 hover:text-indigo-600 rounded-lg text-xs font-medium transition flex items-center justify-center gap-1 cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Añadir tarea a esta columna</span>
-                  </button>
-                </div>
+                {board.puede_crear_tareas && (
+                  <div className="p-2 pt-0">
+                    <button
+                      onClick={() => abrirModalCrearTarea(col.id)}
+                      className="w-full py-1.5 px-3 border border-dashed border-gray-300 hover:border-indigo-400 hover:bg-white text-gray-500 hover:text-indigo-600 rounded-lg text-xs font-medium transition flex items-center justify-center gap-1 cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Añadir tarea a esta columna</span>
+                    </button>
+                  </div>
+                )}
               </div>
             );
           })}
@@ -451,26 +460,28 @@ export const ProyectoKanban: React.FC<ProyectoKanbanProps> = ({ proyectoId, onAc
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 mb-1">
-                  Etapa de Proyecto Asociada
-                </label>
-                <select
-                  value={tareaEstadoProyecto}
-                  onChange={(e) => setTareaEstadoProyecto(e.target.value)}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 bg-white"
-                >
-                  <option value="OPORTUNIDAD">Oportunidad (Inicial / Relevamiento)</option>
-                  <option value="TRABAJANDO">Trabajando (Ejecución Oficial)</option>
-                  <option value="PAUSADO">Pausado</option>
-                  <option value="SEGUIMIENTO">Seguimiento (Soporte)</option>
-                  <option value="CONCRETADO">Concretado</option>
-                  <option value="CAIDO">Caído</option>
-                </select>
-                <p className="text-[10px] text-gray-400 mt-0.5">
-                  Las tareas en etapa Oportunidad se ponderan hasta un 10% en el cálculo de salud del proyecto.
-                </p>
-              </div>
+              {isManagerOrHR && (
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 mb-1">
+                    Etapa de Proyecto Asociada
+                  </label>
+                  <select
+                    value={tareaEstadoProyecto}
+                    onChange={(e) => setTareaEstadoProyecto(e.target.value)}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 bg-white"
+                  >
+                    <option value="OPORTUNIDAD">Oportunidad (Inicial / Relevamiento)</option>
+                    <option value="TRABAJANDO">Trabajando (Ejecución Oficial)</option>
+                    <option value="PAUSADO">Pausado</option>
+                    <option value="SEGUIMIENTO">Seguimiento (Soporte)</option>
+                    <option value="CONCRETADO">Concretado</option>
+                    <option value="CAIDO">Caído</option>
+                  </select>
+                  <p className="text-[10px] text-gray-400 mt-0.5">
+                    Las tareas en etapa Oportunidad se ponderan hasta un 10% en el cálculo de salud del proyecto.
+                  </p>
+                </div>
+              )}
 
               <div>
                 <label className="block text-xs font-semibold text-gray-700 mb-1">
@@ -482,10 +493,10 @@ export const ProyectoKanban: React.FC<ProyectoKanbanProps> = ({ proyectoId, onAc
                   onChange={(e) => setTareaAsignadoA(e.target.value)}
                   className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 bg-white"
                 >
-                  <option value="">Seleccione un profesional...</option>
-                  {personalList.map(p => (
+                  <option value="">Seleccione un integrante...</option>
+                  {(isManagerOrHR ? personalList : (board?.equipo_proyecto || [])).map(p => (
                     <option key={p.id} value={p.id}>
-                      {p.nombre} {p.apellido} ({p.rol} - {p.cargo})
+                      {p.nombre} {p.apellido} ({p.cargo})
                     </option>
                   ))}
                 </select>
@@ -517,9 +528,11 @@ export const ProyectoKanban: React.FC<ProyectoKanbanProps> = ({ proyectoId, onAc
                 </div>
               </div>
 
-              <p className="text-xs text-indigo-700 bg-indigo-50 p-2.5 rounded-lg border border-indigo-200">
-                💡 <strong>Auto-incorporación:</strong> Si el profesional seleccionado no pertenece al equipo del proyecto, el sistema lo integrará automáticamente como miembro al guardar la tarea.
-              </p>
+              {isManagerOrHR && (
+                <p className="text-xs text-indigo-700 bg-indigo-50 p-2.5 rounded-lg border border-indigo-200">
+                  💡 <strong>Auto-incorporación:</strong> Si el profesional seleccionado no pertenece al equipo del proyecto, el sistema lo integrará automáticamente como miembro al guardar la tarea.
+                </p>
+              )}
 
               <div className="flex justify-end gap-3 pt-2">
                 <button

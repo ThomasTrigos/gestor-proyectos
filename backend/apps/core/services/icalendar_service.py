@@ -20,13 +20,19 @@ def generar_ics_tarea(tarea):
     cal.add_component(event)
     return cal.to_ical()
 
-def generar_ics_reunion(reunion):
+def generar_ics_reunion(reunion, es_actualizacion=False):
     cal = Calendar()
     cal.add('prodid', '-//Gestor de Proyectos//ES')
     cal.add('version', '2.0')
+    if es_actualizacion:
+        cal.add('method', 'REQUEST')
 
     event = Event()
-    event.add('summary', f'Reunión: {reunion.titulo}')
+    event.add('uid', f'reunion-{reunion.id}@gestorproyectos.com')
+    if es_actualizacion:
+        event.add('sequence', 1)
+    prefijo = 'Actualización Reunión' if es_actualizacion else 'Reunión'
+    event.add('summary', f'{prefijo}: {reunion.titulo}')
     event.add('dtstart', reunion.fecha_hora_inicio)
     fin = reunion.fecha_hora_fin or (reunion.fecha_hora_inicio + timedelta(hours=1))
     event.add('dtend', fin)

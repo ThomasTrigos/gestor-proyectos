@@ -39,6 +39,9 @@ class ReunionSerializer(serializers.ModelSerializer):
         required=False,
         allow_null=True
     )
+    proyecto_id = serializers.UUIDField(source='proyecto.id', read_only=True, allow_null=True)
+    creado_por = serializers.UUIDField(source='creado_por.id', read_only=True, allow_null=True)
+    creado_por_nombre = serializers.SerializerMethodField()
     participantes_internos = ReunionParticipanteInternoSerializer(many=True, read_only=True)
     participantes_externos = ParticipanteExternoSerializer(many=True, read_only=True)
     proyecto_nombre = serializers.SerializerMethodField()
@@ -58,9 +61,10 @@ class ReunionSerializer(serializers.ModelSerializer):
     class Meta:
         model = Reunion
         fields = [
-            'id', 'proyecto', 'proyecto_nombre', 'titulo', 'tipo_reunion',
+            'id', 'proyecto', 'proyecto_id', 'proyecto_nombre', 'titulo', 'tipo_reunion',
             'descripcion', 'fecha_hora_inicio', 'fecha_hora_fin', 'ubicacion',
             'acta', 'resultado', 'compromisos', 'completada', 'fecha_completada',
+            'creado_por', 'creado_por_nombre',
             'created_at', 'updated_at', 'eliminado', 'fecha_eliminacion',
             'participantes_internos', 'participantes_externos',
             'participantes_internos_ids', 'participantes_externos_datos'
@@ -68,6 +72,11 @@ class ReunionSerializer(serializers.ModelSerializer):
 
     def get_proyecto_nombre(self, obj):
         return obj.proyecto.nombre if obj.proyecto else None
+
+    def get_creado_por_nombre(self, obj):
+        if obj.creado_por:
+            return f"{obj.creado_por.nombre} {obj.creado_por.apellido}".strip()
+        return None
 
     def validate(self, data):
         inicio = data.get('fecha_hora_inicio') or (self.instance.fecha_hora_inicio if self.instance else None)

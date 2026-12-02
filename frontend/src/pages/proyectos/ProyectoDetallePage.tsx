@@ -90,10 +90,11 @@ export default function ProyectoDetallePage() {
       await tareasApi.completar(tareaId);
       const tRes = await client.get(`/tareas/?proyecto=${id}`);
       setTareas(tRes.data.results || tRes.data || []);
-      // Alerta reactiva de salud
-      setMotivoPrompt('TAREA_ACTUALIZADA');
-      setDetallePrompt('Se completó una tarea clave del proyecto.');
-      setPromptSaludOpen(true);
+      if (isManagerOrHR) {
+        setMotivoPrompt('TAREA_ACTUALIZADA');
+        setDetallePrompt('Se completó una tarea clave del proyecto.');
+        setPromptSaludOpen(true);
+      }
     } catch (error: any) {
       alert(error.response?.data?.error || 'Error al completar la tarea');
     }
@@ -104,10 +105,11 @@ export default function ProyectoDetallePage() {
       await reunionesApi.completar(reunionId);
       const rRes = await client.get(`/reuniones/?proyecto=${id}`);
       setReuniones(rRes.data.results || rRes.data || []);
-      // Alerta reactiva de salud
-      setMotivoPrompt('REUNION_COMPLETADA');
-      setDetallePrompt('Se marcó una reunión como finalizada. Puedes registrar o analizar su minuta.');
-      setPromptSaludOpen(true);
+      if (isManagerOrHR) {
+        setMotivoPrompt('REUNION_COMPLETADA');
+        setDetallePrompt('Se marcó una reunión como finalizada. Puedes registrar o analizar su minuta.');
+        setPromptSaludOpen(true);
+      }
     } catch (error: any) {
       alert(error.response?.data?.error || 'Error al actualizar la reunión');
     }
@@ -209,10 +211,11 @@ export default function ProyectoDetallePage() {
       setTareas(tRes.data.results || tRes.data || []);
       setModalTareaOpen(false);
 
-      // Alerta reactiva de salud
-      setMotivoPrompt('TAREA_ACTUALIZADA');
-      setDetallePrompt(`Se incorporó la tarea "${tareaTitulo}".`);
-      setPromptSaludOpen(true);
+      if (isManagerOrHR) {
+        setMotivoPrompt('TAREA_ACTUALIZADA');
+        setDetallePrompt(`Se incorporó la tarea "${tareaTitulo}".`);
+        setPromptSaludOpen(true);
+      }
     } catch (error: any) {
       console.error('Error al crear tarea', error);
       const msg = error.response?.data?.error || error.response?.data?.detail || 'Error al crear la tarea.';
@@ -317,9 +320,49 @@ export default function ProyectoDetallePage() {
   const estadoActual = (proyecto.estado_actual?.estado as EstadoProyectoEnum) || EstadoProyectoEnum.OPORTUNIDAD;
   const esEstadoFinal = estadoActual === EstadoProyectoEnum.CONCRETADO || estadoActual === EstadoProyectoEnum.CAIDO;
 
+  const liderProyectoId = typeof proyecto.lider_proyecto === 'object'
+    ? (proyecto.lider_proyecto as any)?.id
+    : (proyecto.lider_proyecto || proyecto.lider_proyecto_id);
+  const esLiderProyecto = Boolean(
+    user && (
+      (liderProyectoId && String(liderProyectoId) === String(user.id)) ||
+      (proyecto.equipo_asignaciones || []).some(
+        (eq: any) => String(eq.personal_id || eq.personal?.id || eq.personal) === String(user.id) && eq.es_lider
+      )
+    )
+  );
+  const puedeAsignarTareas = isManagerOrHR || esLiderProyecto;
+
+  // Tareas y reuniones visibles según rol (el empleado común solo ve sus pendientes)
+  const tareasMostradas = (isManagerOrHR || esLiderProyecto)
+    ? tareas
+    : tareas.filter(t => t.estado !== 'COMPLETADA' && t.estado !== 'CANCELADA');
+  const reunionesMostradas = (isManagerOrHR || esLiderProyecto)
+    ? reuniones
+    : reuniones.filter(r => !r.completada);
+
   // Personal disponible para agregar al equipo (que no esté ya asignado)
-  const equipoActualIds = (proyecto.equipo_asignaciones || []).map(e => e.personal || (e as any).personal_id);
-  const personalDisponible = personalList.filter(p => !equipoActualIds.includes(p.id));
+  const equipoActualIds = (proyecto.equipo_asignaciones || []).map((e: any) => String(e.personal_id || e.personal?.id || e.personal));
+  const personalDisponible = personalList.filter(p => !equipoActualIds.includes(String(p.id)));
+
+  // Opciones de profesionales al crear tarea: RRHH/Gerente ven todo el personal; el Líder solo los involucrados en el proyecto
+  const opcionesProfesionalesTarea = isManagerOrHR
+    ? personalList.map(p => {
+        const pertenece = equipoActualIds.includes(String(p.id));
+        return {
+          value: p.id,
+          label: `${p.nombre} ${p.apellido} (${p.rol} - ${p.cargo}) ${pertenece ? '• [Equipo]' : '• [No miembro]'}`
+        };
+      })
+    : (proyecto.equipo_asignaciones || []).map((eq: any) => {
+        const pid = String(eq.personal_id || eq.personal?.id || eq.personal);
+        const nombre = eq.personal_nombre || (eq.personal ? `${eq.personal.nombre} ${eq.personal.apellido}` : 'Integrante');
+        const cargo = eq.personal_cargo || eq.personal?.cargo || 'Equipo';
+        return {
+          value: pid,
+          label: `${nombre} (${cargo})`
+        };
+      });
 
   return (
     <div className="space-y-6">
@@ -329,10 +372,12 @@ export default function ProyectoDetallePage() {
           <div>
             <div className="flex flex-wrap items-center gap-3">
               <h1 className="text-3xl font-bold text-gray-900">{proyecto.nombre}</h1>
-              <span className={`px-3 py-1 rounded-full text-xs font-semibold ${ESTADO_PROYECTO_COLORS[estadoActual]}`}>
-                {ESTADO_PROYECTO_LABELS[estadoActual]}
-              </span>
-              {proyecto.phs_actual !== undefined && proyecto.phs_actual !== null && (
+              {isManagerOrHR && (
+                <span className={`px-3 py-1 rounded-full text-xs font-semibold ${ESTADO_PROYECTO_COLORS[estadoActual]}`}>
+                  {ESTADO_PROYECTO_LABELS[estadoActual]}
+                </span>
+              )}
+              {isManagerOrHR && proyecto.phs_actual !== undefined && proyecto.phs_actual !== null && (
                 <button
                   type="button"
                   onClick={() => setActiveTab('health_score')}
@@ -353,9 +398,14 @@ export default function ProyectoDetallePage() {
             <Button variant="secondary" onClick={() => navigate(`/proyectos/${id}/kanban`)}>
               📋 Tablero Kanban
             </Button>
-            {isManagerOrHR && (
+            {puedeAsignarTareas && (
               <Button variant="primary" onClick={abrirModalTarea}>
                 + Nueva Tarea
+              </Button>
+            )}
+            {esLiderProyecto && !isManagerOrHR && (
+              <Button variant="secondary" onClick={() => navigate(`/reuniones/nueva?proyecto=${id}`)}>
+                + Agendar Reunión
               </Button>
             )}
             {isRRHH && (
@@ -415,12 +465,14 @@ export default function ProyectoDetallePage() {
               {proyecto.fecha_fin_estimada ? new Date(proyecto.fecha_fin_estimada).toLocaleDateString('es-ES') : 'Sin definir'}
             </p>
           </div>
-          <div>
-            <h3 className="text-xs font-medium text-gray-500 uppercase">Último Cambio de Estado</h3>
-            <p className="mt-1 text-xs text-gray-700">
-              {proyecto.estado_actual?.fecha_cambio ? new Date(proyecto.estado_actual.fecha_cambio).toLocaleString('es-ES') : '-'}
-            </p>
-          </div>
+          {isManagerOrHR && (
+            <div>
+              <h3 className="text-xs font-medium text-gray-500 uppercase">Último Cambio de Estado</h3>
+              <p className="mt-1 text-xs text-gray-700">
+                {proyecto.estado_actual?.fecha_cambio ? new Date(proyecto.estado_actual.fecha_cambio).toLocaleString('es-ES') : '-'}
+              </p>
+            </div>
+          )}
         </div>
 
         {/* Equipo Encargado (Cápsulas de miembros con Líder resaltado con borde más grueso) */}
@@ -486,13 +538,15 @@ export default function ProyectoDetallePage() {
       {/* Tabs */}
       <div className="flex border-b border-gray-200 overflow-x-auto">
         {[
-          { id: 'health_score', label: 'Health Score 🎯' },
+          ...(isManagerOrHR ? [{ id: 'health_score', label: 'Health Score 🎯' }] : []),
           { id: 'kanban', label: 'Tablero Kanban 📋' },
-          { id: 'tareas', label: `Listado de Tareas (${tareas.length})` },
+          { id: 'tareas', label: `${isManagerOrHR || esLiderProyecto ? 'Listado de Tareas' : 'Tareas Pendientes'} (${tareasMostradas.length})` },
           { id: 'equipo', label: `Equipo (${proyecto.equipo_asignaciones?.length || 0})` },
-          { id: 'reuniones', label: `Reuniones (${reuniones.length})` },
-          ...(isManagerOrHR ? [{ id: 'financiacion', label: `Financiación (${financiacion.length})` }] : []),
-          { id: 'historial', label: `Historial de Estados (${proyecto.estados?.length || 0})` },
+          { id: 'reuniones', label: `Reuniones (${reunionesMostradas.length})` },
+          ...(isManagerOrHR ? [
+            { id: 'financiacion', label: `Financiación (${financiacion.length})` },
+            { id: 'historial', label: `Historial de Estados (${proyecto.estados?.length || 0})` },
+          ] : []),
         ].map(tab => (
           <button
             key={tab.id}
@@ -510,7 +564,7 @@ export default function ProyectoDetallePage() {
 
       {/* Tab Content */}
       <Card className="p-0 overflow-hidden">
-        {activeTab === 'health_score' && (
+        {isManagerOrHR && activeTab === 'health_score' && (
           <div className="p-6">
             <ProyectoHealthScoreTab
               proyectoId={id!}
@@ -530,10 +584,16 @@ export default function ProyectoDetallePage() {
           <div>
             <div className="p-4 bg-gray-50 border-b border-gray-200 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
               <div>
-                <h3 className="text-sm font-bold text-gray-800">Tareas Vinculadas al Proyecto</h3>
-                <p className="text-xs text-gray-500">Todas las tareas están directamente asociadas a las columnas del Tablero Kanban.</p>
+                <h3 className="text-sm font-bold text-gray-800">
+                  {isManagerOrHR || esLiderProyecto ? 'Tareas Vinculadas al Proyecto' : 'Mis Tareas Pendientes en el Proyecto'}
+                </h3>
+                <p className="text-xs text-gray-500">
+                  {esLiderProyecto && !isManagerOrHR
+                    ? 'Como Líder del Proyecto puedes asignar y coordinar tareas entre los integrantes involucrados.'
+                    : 'Todas las tareas están directamente asociadas a las columnas del Tablero Kanban.'}
+                </p>
               </div>
-              {isManagerOrHR && (
+              {puedeAsignarTareas && (
                 <Button variant="primary" size="sm" onClick={abrirModalTarea}>
                   + Nueva Tarea
                 </Button>
@@ -544,7 +604,9 @@ export default function ProyectoDetallePage() {
               <thead className="bg-gray-50">
                 <tr>
                   <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Título</th>
-                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Etapa Proyecto</th>
+                  {isManagerOrHR && (
+                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Etapa Proyecto</th>
+                  )}
                   <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Asignado a</th>
                   <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Estado</th>
                   <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Fecha Límite</th>
@@ -552,18 +614,20 @@ export default function ProyectoDetallePage() {
                 </tr>
               </thead>
               <tbody className="bg-white divide-y divide-gray-200">
-                {tareas.length > 0 ? tareas.map((t) => (
+                {tareasMostradas.length > 0 ? tareasMostradas.map((t) => (
                   <tr key={t.id}>
                     <td className="px-6 py-4 text-sm font-medium text-gray-900">{t.titulo}</td>
-                    <td className="px-6 py-4 text-sm">
-                      <span className={`inline-block text-xs font-semibold px-2.5 py-0.5 rounded border ${
-                        t.estado_proyecto ? (ESTADO_PROYECTO_COLORS[t.estado_proyecto as EstadoProyectoEnum] || 'bg-gray-100 text-gray-800 border-gray-200') : 'bg-gray-100 text-gray-800 border-gray-200'
-                      }`}>
-                        {t.estado_proyecto ? (ESTADO_PROYECTO_LABELS[t.estado_proyecto as EstadoProyectoEnum] || t.estado_proyecto) : 'Trabajando'}
-                      </span>
-                    </td>
+                    {isManagerOrHR && (
+                      <td className="px-6 py-4 text-sm">
+                        <span className={`inline-block text-xs font-semibold px-2.5 py-0.5 rounded border ${
+                          t.estado_proyecto ? (ESTADO_PROYECTO_COLORS[t.estado_proyecto as EstadoProyectoEnum] || 'bg-gray-100 text-gray-800 border-gray-200') : 'bg-gray-100 text-gray-800 border-gray-200'
+                        }`}>
+                          {t.estado_proyecto ? (ESTADO_PROYECTO_LABELS[t.estado_proyecto as EstadoProyectoEnum] || t.estado_proyecto) : 'Trabajando'}
+                        </span>
+                      </td>
+                    )}
                     <td className="px-6 py-4 text-sm text-gray-500">
-                      {t.asignado_a ? `${t.asignado_a.nombre} ${t.asignado_a.apellido}` : '-'}
+                      {t.asignado_a_nombre || (t.asignado_a ? `${t.asignado_a.nombre} ${t.asignado_a.apellido}` : '-')}
                     </td>
                     <td className="px-6 py-4">
                       <Badge variant={t.estado === 'COMPLETADA' ? 'success' : 'info'}>
@@ -595,7 +659,7 @@ export default function ProyectoDetallePage() {
                     </td>
                   </tr>
                 )) : (
-                  <tr><td colSpan={6} className="px-6 py-6 text-center text-gray-500">No hay tareas asociadas a este proyecto</td></tr>
+                  <tr><td colSpan={isManagerOrHR ? 6 : 5} className="px-6 py-6 text-center text-gray-500">No hay tareas pendientes asociadas a este proyecto</td></tr>
                 )}
               </tbody>
             </table>
@@ -685,7 +749,7 @@ export default function ProyectoDetallePage() {
                 </tr>
               </thead>
               <tbody className="bg-white divide-y divide-gray-200">
-                {reuniones.length > 0 ? reuniones.map((r) => (
+                {reunionesMostradas.length > 0 ? reunionesMostradas.map((r) => (
                   <tr key={r.id}>
                     <td className="px-6 py-4 text-sm font-medium text-gray-900">{r.titulo}</td>
                     <td className="px-6 py-4 text-sm text-gray-500">{r.tipo_reunion}</td>
@@ -779,7 +843,7 @@ export default function ProyectoDetallePage() {
           </div>
         )}
 
-        {activeTab === 'historial' && (
+        {isManagerOrHR && activeTab === 'historial' && (
           <div className="p-6">
             <div className="relative border-l-2 border-primary-300 ml-4 space-y-6">
               {proyecto.estados && proyecto.estados.length > 0 ? (
@@ -994,18 +1058,12 @@ export default function ProyectoDetallePage() {
               value={tareaAsignadoA}
               onChange={(e) => setTareaAsignadoA(e.target.value)}
               options={[
-                { value: '', label: 'Seleccionar profesional...' },
-                ...personalList.map(p => {
-                  const pertenece = equipoActualIds.includes(p.id);
-                  return {
-                    value: p.id,
-                    label: `${p.nombre} ${p.apellido} (${p.rol} - ${p.cargo}) ${pertenece ? '• [Equipo]' : '• [No miembro]'}`
-                  };
-                })
+                { value: '', label: 'Seleccionar integrante del proyecto...' },
+                ...opcionesProfesionalesTarea
               ]}
               required
             />
-            {tareaAsignadoA && !equipoActualIds.includes(tareaAsignadoA) && (
+            {isManagerOrHR && tareaAsignadoA && !equipoActualIds.includes(String(tareaAsignadoA)) && (
               <p className="text-xs text-indigo-700 bg-indigo-50 border border-indigo-200 p-2.5 rounded-md mt-2 flex items-center gap-1.5">
                 <span>ℹ️</span>
                 <span>
@@ -1031,23 +1089,25 @@ export default function ProyectoDetallePage() {
                 ]}
               />
             </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Etapa de Proyecto Asociada
-              </label>
-              <Select
-                value={tareaEstadoProyecto}
-                onChange={(e) => setTareaEstadoProyecto(e.target.value)}
-                options={[
-                  { value: 'OPORTUNIDAD', label: 'Oportunidad (Inicial / Relevamiento)' },
-                  { value: 'TRABAJANDO', label: 'Trabajando (Ejecución Oficial)' },
-                  { value: 'PAUSADO', label: 'Pausado' },
-                  { value: 'SEGUIMIENTO', label: 'Seguimiento (Soporte / Post-entrega)' },
-                  { value: 'CONCRETADO', label: 'Concretado' },
-                  { value: 'CAIDO', label: 'Caído' },
-                ]}
-              />
-            </div>
+            {isManagerOrHR && (
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">
+                  Etapa de Proyecto Asociada
+                </label>
+                <Select
+                  value={tareaEstadoProyecto}
+                  onChange={(e) => setTareaEstadoProyecto(e.target.value)}
+                  options={[
+                    { value: 'OPORTUNIDAD', label: 'Oportunidad (Inicial / Relevamiento)' },
+                    { value: 'TRABAJANDO', label: 'Trabajando (Ejecución Oficial)' },
+                    { value: 'PAUSADO', label: 'Pausado' },
+                    { value: 'SEGUIMIENTO', label: 'Seguimiento (Soporte / Post-entrega)' },
+                    { value: 'CONCRETADO', label: 'Concretado' },
+                    { value: 'CAIDO', label: 'Caído' },
+                  ]}
+                />
+              </div>
+            )}
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">
                 Fecha de Inicio <span className="text-gray-400 font-normal text-xs">(Opcional / A futuro)</span>
@@ -1085,29 +1145,32 @@ export default function ProyectoDetallePage() {
         </form>
       </Modal>
 
-      {/* Modal Reactivo de Salud (PHS Prompt) */}
-      <HealthScorePromptModal
-        isOpen={promptSaludOpen}
-        onClose={() => setPromptSaludOpen(false)}
-        onConfirm={() => {
-          setPromptSaludOpen(false);
-          setSnapshotModalOpen(true);
-        }}
-        proyectoNombre={proyecto.nombre}
-        motivo={motivoPrompt}
-        detalle={detallePrompt}
-      />
+      {/* Modal Reactivo de Salud (PHS Prompt - Exclusivo RRHH y Gerencia) */}
+      {isManagerOrHR && (
+        <>
+          <HealthScorePromptModal
+            isOpen={promptSaludOpen}
+            onClose={() => setPromptSaludOpen(false)}
+            onConfirm={() => {
+              setPromptSaludOpen(false);
+              setSnapshotModalOpen(true);
+            }}
+            proyectoNombre={proyecto.nombre}
+            motivo={motivoPrompt}
+            detalle={detallePrompt}
+          />
 
-      {/* Modal de Carga de Snapshot Periódico */}
-      <SnapshotFormModal
-        isOpen={snapshotModalOpen}
-        onClose={() => setSnapshotModalOpen(false)}
-        proyectoId={id!}
-        proyectoNombre={proyecto.nombre}
-        onSuccess={() => {
-          fetchProyecto();
-        }}
-      />
+          <SnapshotFormModal
+            isOpen={snapshotModalOpen}
+            onClose={() => setSnapshotModalOpen(false)}
+            proyectoId={id!}
+            proyectoNombre={proyecto.nombre}
+            onSuccess={() => {
+              fetchProyecto();
+            }}
+          />
+        </>
+      )}
     </div>
   );
 }

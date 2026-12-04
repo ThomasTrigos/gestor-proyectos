@@ -1,6 +1,8 @@
 from rest_framework.authentication import BaseAuthentication
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.authentication import JWTAuthentication
+from rest_framework_simplejwt.exceptions import InvalidToken
+from rest_framework_simplejwt.settings import api_settings
 from django.core.cache import cache
 from .models import Personal
 import uuid
@@ -9,8 +11,25 @@ class CookieJWTAuthentication(JWTAuthentication):
     """
     Autenticación JWT que soporta lectura tanto del encabezado HTTP Authorization: Bearer <token>
     como de cookies HttpOnly seguras ('access_token').
-    Verifica además revocación inmediata por cierre de sesión (blacklist de access token).
+    Verifica además revocación inmediata por cierre de sesión (blacklist de access token)
+    y precarga la ficha Personal con select_related en una única consulta SQL.
     """
+    def get_user(self, validated_token):
+        try:
+            user_id = validated_token[api_settings.USER_ID_CLAIM]
+        except KeyError:
+            raise InvalidToken('El token no contiene identificador de usuario válido.')
+
+        try:
+            user = self.user_model.objects.select_related('personal').get(**{api_settings.USER_ID_FIELD: user_id})
+        except self.user_model.DoesNotExist:
+            raise AuthenticationFailed('Usuario no encontrado.', code='user_not_found')
+
+        if not user.is_active:
+            raise AuthenticationFailed('Usuario inactivo.', code='user_inactive')
+
+        return user
+
     def authenticate(self, request):
         header = self.get_header(request)
         if header is not None:

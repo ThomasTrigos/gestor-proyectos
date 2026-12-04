@@ -77,11 +77,27 @@ class ProyectoSerializer(serializers.ModelSerializer):
             'phs_actual', 'nivel_riesgo_actual', 'tiene_perfil_dia0', 'alerta_snapshot_pendiente'
         ]
 
+    def _es_usuario_empleado(self) -> bool:
+        request = self.context.get('request')
+        user = getattr(request, 'user', None) if request else None
+        if user and user.is_authenticated and not (user.is_superuser or user.is_staff):
+            personal = getattr(user, 'personal', None)
+            if not personal or personal.rol not in ['RRHH', 'GERENTE']:
+                return True
+        return False
+
     def get_tiene_perfil_dia0(self, obj):
-        return hasattr(obj, 'perfil_dia0') and obj.perfil_dia0 is not None
+        if self._es_usuario_empleado():
+            return False
+        try:
+            return obj.perfil_dia0 is not None
+        except Exception:
+            return False
 
     def get_alerta_snapshot_pendiente(self, obj):
-        ultimo = obj.snapshots.first()
+        if self._es_usuario_empleado():
+            return None
+        ultimo = obj.ultimo_snapshot
         hoy = timezone.now().date()
         if ultimo:
             dias = (hoy - ultimo.fecha_corte).days
@@ -104,7 +120,11 @@ class ProyectoSerializer(serializers.ModelSerializer):
         return str(obj.empresa_id) if obj.empresa_id else None
 
     def get_estado_actual(self, obj):
-        estado_obj = obj.estados.first()
+        if hasattr(obj, '_prefetched_objects_cache') and 'estados' in obj._prefetched_objects_cache:
+            estados_list = obj._prefetched_objects_cache['estados']
+            estado_obj = estados_list[0] if estados_list else None
+        else:
+            estado_obj = obj.estados.select_related('cambiado_por').first()
         if estado_obj:
             return {
                 'id': str(estado_obj.id),

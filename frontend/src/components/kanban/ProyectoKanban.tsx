@@ -7,6 +7,7 @@ import {
 import { kanbanApi } from '../../api/kanban';
 import { personalApi } from '../../api/personal';
 import client from '../../api/client';
+import { invalidateAppCaches } from '../../api/queryClient';
 import { useAuth } from '../../hooks/useAuth';
 import { 
   KanbanBoardData, KanbanColumnaConTareas, Tarea, PrioridadTarea, 
@@ -114,6 +115,7 @@ export const ProyectoKanban: React.FC<ProyectoKanbanProps> = ({ proyectoId, onAc
 
     try {
       await kanbanApi.moverTarjeta(proyectoId, draggableId, destination.droppableId, destination.index);
+      invalidateAppCaches(['tareas', 'calendario']);
       if (onActualizar) onActualizar();
     } catch (err) {
       console.error('Error al persistir movimiento en backend:', err);
@@ -164,6 +166,7 @@ export const ProyectoKanban: React.FC<ProyectoKanbanProps> = ({ proyectoId, onAc
 
       setModalTareaOpen(false);
       setMensaje(`Tarea "${tareaTitulo.trim()}" añadida exitosamente al tablero.`);
+      invalidateAppCaches(['tareas', 'calendario', 'proyectos']);
       await cargarTablero();
       if (onActualizar) onActualizar();
     } catch (err: any) {

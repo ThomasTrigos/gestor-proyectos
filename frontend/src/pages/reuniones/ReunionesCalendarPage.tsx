@@ -1,6 +1,9 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '../../hooks/useAuth';
+import client from '../../api/client';
+import { queryClient, invalidateAppCaches } from '../../api/queryClient';
 import {
   Reunion,
   Recordatorio,
@@ -12,14 +15,13 @@ import {
   PRIORIDAD_LABELS,
   PRIORIDAD_COLORS,
   ESTADO_TAREA_LABELS,
+  EstadoTarea,
   Financiacion,
   CuotaPago,
 } from '../../types';
 import { reunionesApi } from '../../api/reuniones';
 import { recordatoriosApi } from '../../api/recordatorios';
 import { tareasApi } from '../../api/tareas';
-import { proyectosApi } from '../../api/proyectos';
-import { personalApi } from '../../api/personal';
 import { financiacionApi } from '../../api/financiacion';
 import Card from '../../components/ui/Card';
 import Button from '../../components/ui/Button';
@@ -77,20 +79,85 @@ export interface FinanciacionEvento {
   entregable?: string;
 }
 
+interface CalendarioEventosPayload {
+  reuniones: Reunion[];
+  tareas: Tarea[];
+  recordatorios: Recordatorio[];
+  proyectos: Proyecto[];
+  financiaciones: Financiacion[];
+  personal: Personal[];
+}
+
+const EMPTY_CALENDARIO: CalendarioEventosPayload = {
+  reuniones: [],
+  tareas: [],
+  recordatorios: [],
+  proyectos: [],
+  financiaciones: [],
+  personal: [],
+};
+
 const ReunionesCalendarPage: React.FC = () => {
   const navigate = useNavigate();
   const { user } = useAuth();
 
   const isRRHH = user?.rol === RolPersonal.RRHH;
   const isManagerOrHR = user?.rol === RolPersonal.GERENTE || isRRHH;
+  const calendarQueryKey = useMemo(() => ['calendario-eventos', user?.id], [user?.id]);
 
-  const [reuniones, setReuniones] = useState<Reunion[]>([]);
-  const [recordatorios, setRecordatorios] = useState<Recordatorio[]>([]);
-  const [tareas, setTareas] = useState<Tarea[]>([]);
-  const [financiaciones, setFinanciaciones] = useState<Financiacion[]>([]);
-  const [proyectos, setProyectos] = useState<Proyecto[]>([]);
-  const [personalList, setPersonalList] = useState<Personal[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { data: calData, isPending: loading } = useQuery<CalendarioEventosPayload>({
+    queryKey: calendarQueryKey,
+    enabled: !!user,
+    queryFn: async () => {
+      const { data } = await client.get<CalendarioEventosPayload>('/calendario/eventos/');
+      const payload: CalendarioEventosPayload = {
+        reuniones: Array.isArray(data?.reuniones) ? data.reuniones : [],
+        tareas: Array.isArray(data?.tareas) ? data.tareas : [],
+        recordatorios: Array.isArray(data?.recordatorios) ? data.recordatorios : [],
+        proyectos: Array.isArray(data?.proyectos) ? data.proyectos : [],
+        financiaciones: Array.isArray(data?.financiaciones) ? data.financiaciones : [],
+        personal: Array.isArray(data?.personal) ? data.personal : [],
+      };
+
+      // Pre-hidratar cachés de páginas hermanas para navegación instantánea (0 ms) sin perder permisos
+      const seedCacheIfEmpty = (key: any[], items: any[]) => {
+        if (!queryClient.getQueryData(key)) {
+          queryClient.setQueryData(key, {
+            count: items.length,
+            next: null,
+            previous: null,
+            results: items,
+          });
+        }
+      };
+      seedCacheIfEmpty(['tareas', isManagerOrHR ? 'all' : 'pendientes'], payload.tareas);
+      seedCacheIfEmpty(['reuniones', 'activas', isManagerOrHR], payload.reuniones);
+      seedCacheIfEmpty(['proyectos', 'activos'], payload.proyectos);
+      if (isManagerOrHR) {
+        seedCacheIfEmpty(['financiacion'], payload.financiaciones);
+      }
+      if (isRRHH) {
+        seedCacheIfEmpty(['personal'], payload.personal);
+      }
+
+      return payload;
+    },
+  });
+
+  const reuniones = calData?.reuniones ?? EMPTY_CALENDARIO.reuniones;
+  const recordatorios = calData?.recordatorios ?? EMPTY_CALENDARIO.recordatorios;
+  const tareas = calData?.tareas ?? EMPTY_CALENDARIO.tareas;
+  const financiaciones = calData?.financiaciones ?? EMPTY_CALENDARIO.financiaciones;
+  const proyectos = calData?.proyectos ?? EMPTY_CALENDARIO.proyectos;
+  const personalList = calData?.personal ?? EMPTY_CALENDARIO.personal;
+
+  const updateCalendarCache = (updater: (prev: CalendarioEventosPayload) => CalendarioEventosPayload) => {
+    const previous = queryClient.getQueryData<CalendarioEventosPayload>(calendarQueryKey);
+    if (previous) {
+      queryClient.setQueryData<CalendarioEventosPayload>(calendarQueryKey, updater(previous));
+    }
+    return previous;
+  };
 
   const [currentDate, setCurrentDate] = useState(new Date());
 
@@ -140,49 +207,6 @@ const ReunionesCalendarPage: React.FC = () => {
   const [taskFechaLimite, setTaskFechaLimite] = useState('');
   const [taskNotificarEmail, setTaskNotificarEmail] = useState(true);
   const [savingTask, setSavingTask] = useState(false);
-
-  const loadData = async () => {
-    try {
-      const promises: Promise<any>[] = [
-        reunionesApi.getAll(),
-        recordatoriosApi.getAll(),
-        tareasApi.getAll(),
-        proyectosApi.getAll().catch(() => []),
-      ];
-
-      if (isManagerOrHR) {
-        promises.push(
-          financiacionApi.getAll().catch(err => {
-            console.warn('No se pudo cargar financiación', err);
-            return [];
-          }),
-          personalApi.getAll().catch(() => [])
-        );
-      }
-
-      const results = await Promise.all(promises);
-      const [reunionesRes, recordatoriosRes, tareasRes, proyRes] = results;
-      setReuniones(Array.isArray(reunionesRes) ? reunionesRes : []);
-      setRecordatorios(Array.isArray(recordatoriosRes) ? recordatoriosRes : []);
-      setTareas(Array.isArray(tareasRes) ? tareasRes : []);
-      const pList = Array.isArray(proyRes) ? proyRes : (proyRes?.results || []);
-      setProyectos(pList);
-
-      if (isManagerOrHR && results.length > 4) {
-        const [, , , , finRes, persRes] = results;
-        setFinanciaciones(Array.isArray(finRes) ? finRes : (finRes?.results || []));
-        setPersonalList(Array.isArray(persRes) ? persRes : []);
-      }
-    } catch (error) {
-      console.error('Error al cargar datos del calendario', error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    loadData();
-  }, [user]);
 
   const proyectosLiderados = useMemo(() => {
     if (!user) return [];
@@ -529,6 +553,7 @@ const ReunionesCalendarPage: React.FC = () => {
 
     setReprogramando(true);
     setNotificacionArrastre(null);
+    let previousSnapshot: CalendarioEventosPayload | undefined;
 
     try {
       if (item.tipo === 'tarea_inicio') {
@@ -539,15 +564,28 @@ const ReunionesCalendarPage: React.FC = () => {
           nuevoLimite = targetDateKey;
           avisoExtra = ' (Se ajustó también la fecha límite al mismo día)';
         }
-        await tareasApi.patch(t.id, {
+        // Actualización optimista inmediata (0 ms)
+        previousSnapshot = updateCalendarCache(prev => ({
+          ...prev,
+          tareas: prev.tareas.map(tk =>
+            tk.id === t.id
+              ? { ...tk, fecha_inicio: targetDateKey, ...(nuevoLimite ? { fecha_limite: nuevoLimite } : {}) }
+              : tk
+          ),
+        }));
+        const updated = await tareasApi.patch(t.id, {
           fecha_inicio: targetDateKey,
           ...(nuevoLimite ? { fecha_limite: nuevoLimite } : {})
         });
+        updateCalendarCache(prev => ({
+          ...prev,
+          tareas: prev.tareas.map(tk => (tk.id === t.id ? { ...tk, ...updated } : tk)),
+        }));
+        invalidateAppCaches(['tareas']);
         setNotificacionArrastre({
           type: 'success',
           text: `Inicio de tarea "${t.titulo}" reprogramado al ${formatDate(targetDateKey)}.${avisoExtra}`
         });
-        await loadData();
       } else if (item.tipo === 'tarea_limite') {
         const t = item.raw as Tarea;
         let nuevoInicio: string | undefined = undefined;
@@ -556,15 +594,27 @@ const ReunionesCalendarPage: React.FC = () => {
           nuevoInicio = targetDateKey;
           avisoExtra = ' (Se ajustó también la fecha de inicio al mismo día)';
         }
-        await tareasApi.patch(t.id, {
+        previousSnapshot = updateCalendarCache(prev => ({
+          ...prev,
+          tareas: prev.tareas.map(tk =>
+            tk.id === t.id
+              ? { ...tk, fecha_limite: targetDateKey, ...(nuevoInicio ? { fecha_inicio: nuevoInicio } : {}) }
+              : tk
+          ),
+        }));
+        const updated = await tareasApi.patch(t.id, {
           fecha_limite: targetDateKey,
           ...(nuevoInicio ? { fecha_inicio: nuevoInicio } : {})
         });
+        updateCalendarCache(prev => ({
+          ...prev,
+          tareas: prev.tareas.map(tk => (tk.id === t.id ? { ...tk, ...updated } : tk)),
+        }));
+        invalidateAppCaches(['tareas']);
         setNotificacionArrastre({
           type: 'success',
           text: `Fecha límite de entrega de "${t.titulo}" reprogramada al ${formatDate(targetDateKey)}.${avisoExtra}`
         });
-        await loadData();
       } else if (item.tipo === 'reunion') {
         const r = item.raw as Reunion;
         const origStr = r.fecha_hora_inicio || r.fecha_hora || '';
@@ -582,38 +632,76 @@ const ReunionesCalendarPage: React.FC = () => {
           else if (r.fecha_hora_fin.includes(' ')) finTime = r.fecha_hora_fin.split(' ')[1].split('.')[0];
           newFin = `${targetDateKey}T${finTime}`;
         }
-        await reunionesApi.patch(r.id, {
+        previousSnapshot = updateCalendarCache(prev => ({
+          ...prev,
+          reuniones: prev.reuniones.map(rm =>
+            rm.id === r.id
+              ? { ...rm, fecha_hora_inicio: newInicio, ...(newFin ? { fecha_hora_fin: newFin } : {}) }
+              : rm
+          ),
+        }));
+        const updated = await reunionesApi.patch(r.id, {
           fecha_hora_inicio: newInicio,
           ...(newFin ? { fecha_hora_fin: newFin } : {})
         });
+        updateCalendarCache(prev => ({
+          ...prev,
+          reuniones: prev.reuniones.map(rm => (rm.id === r.id ? { ...rm, ...updated } : rm)),
+        }));
+        invalidateAppCaches(['reuniones', 'recordatorios']);
         setNotificacionArrastre({
           type: 'success',
           text: `Reunión "${item.titulo}" reprogramada al ${formatDate(targetDateKey)} a las ${timePart.substring(0, 5)} hs. Se notificó a los involucrados.`
         });
-        await loadData();
       } else if (item.tipo === 'recordatorio') {
         const rec = item.raw as Recordatorio;
-        await recordatoriosApi.patch(rec.id!, {
+        previousSnapshot = updateCalendarCache(prev => ({
+          ...prev,
+          recordatorios: prev.recordatorios.map(rc =>
+            rc.id === rec.id ? { ...rc, fecha: targetDateKey } : rc
+          ),
+        }));
+        const updated = await recordatoriosApi.patch(rec.id!, {
           fecha: targetDateKey
         });
+        updateCalendarCache(prev => ({
+          ...prev,
+          recordatorios: prev.recordatorios.map(rc => (rc.id === rec.id ? { ...rc, ...updated } : rc)),
+        }));
+        invalidateAppCaches(['recordatorios']);
         setNotificacionArrastre({
           type: 'success',
           text: `Recordatorio "${item.titulo}" reprogramado al ${formatDate(targetDateKey)}.`
         });
-        await loadData();
       } else if (item.tipo === 'cuota') {
         const fin = item.raw as FinanciacionEvento;
         const cleanId = fin.id.replace(/^cuota-/, '');
+        previousSnapshot = updateCalendarCache(prev => ({
+          ...prev,
+          financiaciones: prev.financiaciones.map(f =>
+            f.id === fin.financiacionId && Array.isArray(f.cuotas)
+              ? {
+                  ...f,
+                  cuotas: f.cuotas.map(c =>
+                    String(c.id) === String(cleanId) ? { ...c, fecha_vencimiento: targetDateKey } : c
+                  ),
+                }
+              : f
+          ),
+        }));
         await financiacionApi.patchCuota(cleanId, {
           fecha_vencimiento: targetDateKey
         });
+        invalidateAppCaches(['financiacion']);
         setNotificacionArrastre({
           type: 'success',
           text: `Vencimiento de cobro "${item.titulo}" reprogramado al ${formatDate(targetDateKey)}.`
         });
-        await loadData();
       }
     } catch (error: any) {
+      if (previousSnapshot) {
+        queryClient.setQueryData(calendarQueryKey, previousSnapshot);
+      }
       console.error('Error al mover elemento en calendario', error);
       const msg = error.response?.data?.error || error.response?.data?.detail || 'No se pudo mover el elemento a la nueva fecha.';
       setNotificacionArrastre({
@@ -627,11 +715,17 @@ const ReunionesCalendarPage: React.FC = () => {
 
   const handleToggleRecordatorio = async (recId?: string) => {
     if (!recId) return;
+    const prevSnap = updateCalendarCache(prev => ({
+      ...prev,
+      recordatorios: prev.recordatorios.map(rc =>
+        rc.id === recId ? { ...rc, completado: !rc.completado } : rc
+      ),
+    }));
     try {
       await recordatoriosApi.toggleCompletado(recId);
-      const updated = await recordatoriosApi.getAll();
-      setRecordatorios(updated);
+      invalidateAppCaches(['recordatorios']);
     } catch (err) {
+      if (prevSnap) queryClient.setQueryData(calendarQueryKey, prevSnap);
       console.error('Error al actualizar recordatorio', err);
     }
   };
@@ -639,11 +733,15 @@ const ReunionesCalendarPage: React.FC = () => {
   const handleDeleteRecordatorio = async (recId?: string) => {
     if (!recId) return;
     if (!window.confirm('¿Seguro que deseas eliminar este recordatorio?')) return;
+    const prevSnap = updateCalendarCache(prev => ({
+      ...prev,
+      recordatorios: prev.recordatorios.filter(rc => rc.id !== recId),
+    }));
     try {
       await recordatoriosApi.delete(recId);
-      const updated = await recordatoriosApi.getAll();
-      setRecordatorios(updated);
+      invalidateAppCaches(['recordatorios']);
     } catch (err) {
+      if (prevSnap) queryClient.setQueryData(calendarQueryKey, prevSnap);
       console.error('Error al eliminar recordatorio', err);
     }
   };
@@ -668,8 +766,11 @@ const ReunionesCalendarPage: React.FC = () => {
         email_destino: recEnviarEmail ? (recEmailDestino.trim() || user?.email) : undefined,
       });
 
-      const updatedRecs = await recordatoriosApi.getAll();
-      setRecordatorios(updatedRecs);
+      updateCalendarCache(prev => ({
+        ...prev,
+        recordatorios: [...prev.recordatorios, res],
+      }));
+      invalidateAppCaches(['recordatorios']);
 
       setRecTitulo('');
       setRecDescripcion('');
@@ -731,9 +832,12 @@ const ReunionesCalendarPage: React.FC = () => {
         notificado_email: taskNotificarEmail,
       };
 
-      await tareasApi.create(payload);
-      const updatedTareas = await tareasApi.getAll();
-      setTareas(updatedTareas);
+      const nuevaTarea = await tareasApi.create(payload);
+      updateCalendarCache(prev => ({
+        ...prev,
+        tareas: [nuevaTarea, ...prev.tareas],
+      }));
+      invalidateAppCaches(['tareas', 'proyectos']);
 
       setTaskTitulo('');
       setTaskDescripcion('');
@@ -814,9 +918,9 @@ const ReunionesCalendarPage: React.FC = () => {
       )}
 
       {reprogramando && (
-        <div className="p-3 bg-amber-500 text-white rounded-xl shadow flex items-center gap-2 text-sm font-semibold">
-          <LoadingSpinner />
-          <span>Reprogramando fecha en el sistema...</span>
+        <div className="px-3.5 py-2 bg-amber-50 text-amber-800 border border-amber-200 rounded-xl shadow-2xs flex items-center gap-2 text-xs font-semibold">
+          <div className="animate-spin rounded-full h-3.5 w-3.5 border-2 border-amber-600 border-t-transparent"></div>
+          <span>Sincronizando cambio en segundo plano...</span>
         </div>
       )}
 
@@ -1409,10 +1513,17 @@ const ReunionesCalendarPage: React.FC = () => {
                               <div className="flex items-center gap-2 shrink-0">
                                 <button
                                   onClick={async () => {
+                                    const prevSnap = updateCalendarCache(prev => ({
+                                      ...prev,
+                                      reuniones: prev.reuniones.map(rm =>
+                                        rm.id === r.id ? { ...rm, completada: !rm.completada } : rm
+                                      ),
+                                    }));
                                     try {
                                       await reunionesApi.completar(r.id);
-                                      loadData();
+                                      invalidateAppCaches(['reuniones']);
                                     } catch (err: any) {
+                                      if (prevSnap) queryClient.setQueryData(calendarQueryKey, prevSnap);
                                       alert(err.response?.data?.error || 'No se pudo actualizar el estado de la reunión');
                                     }
                                   }}
@@ -1665,10 +1776,17 @@ const ReunionesCalendarPage: React.FC = () => {
                               {t.estado !== 'COMPLETADA' && !isManagerOrHR && (
                                 <Button
                                   onClick={async () => {
+                                    const prevSnap = updateCalendarCache(prev => ({
+                                      ...prev,
+                                      tareas: prev.tareas.map(tk =>
+                                        tk.id === t.id ? { ...tk, estado: EstadoTarea.COMPLETADA } : tk
+                                      ),
+                                    }));
                                     try {
                                       await tareasApi.completar(t.id);
-                                      loadData();
+                                      invalidateAppCaches(['tareas', 'proyectos']);
                                     } catch (err: any) {
+                                      if (prevSnap) queryClient.setQueryData(calendarQueryKey, prevSnap);
                                       alert(err.response?.data?.error || 'Error al completar la tarea');
                                     }
                                   }}

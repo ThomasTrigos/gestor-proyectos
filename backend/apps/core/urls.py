@@ -2,6 +2,7 @@ from django.urls import path, include
 from rest_framework.routers import DefaultRouter
 from .views import (
     AdjuntoViewSet, AuditLogViewSet, RecordatorioViewSet, ConfiguracionEmailViewSet, ConfiguracionIAViewSet,
+    calendario_eventos,
     metricas_proyectos_estado, metricas_tareas_programador,
     metricas_resumen_financiero, metricas_proximas_reuniones,
     metricas_carga_trabajo, metricas_proyectos_por_vencer,
@@ -17,6 +18,7 @@ router.register(r'configuracion-email', ConfiguracionEmailViewSet)
 router.register(r'configuracion-ia', ConfiguracionIAViewSet)
 
 urlpatterns = [
+    path('calendario/eventos/', calendario_eventos, name='calendario_eventos'),
     path('metricas/proyectos-por-estado/', metricas_proyectos_estado),
     path('metricas/tareas-por-programador/', metricas_tareas_programador),
     path('metricas/resumen-financiero/', metricas_resumen_financiero),

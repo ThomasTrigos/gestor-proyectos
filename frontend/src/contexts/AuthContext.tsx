@@ -1,6 +1,7 @@
 import React, { createContext, useState, useEffect, ReactNode } from 'react';
 import { AuthUser, LoginRequest, LoginResponse } from '../types';
 import client from '../api/client';
+import { queryClient } from '../api/queryClient';
 
 interface AuthContextType {
   user: AuthUser | null;
@@ -43,6 +44,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     const response = await client.post<LoginResponse>('/auth/login/', payload);
     const { access, refresh, user } = response.data;
     
+    // Limpiar cualquier caché previa antes de activar la nueva sesión (aislamiento estricto por usuario/rol)
+    queryClient.clear();
     localStorage.setItem('access_token', access);
     if (refresh) localStorage.setItem('refresh_token', refresh);
     localStorage.setItem('user', JSON.stringify(user));
@@ -57,6 +60,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     } catch (e) {
       // Ignorar si falla la llamada de red al cerrar sesión
     }
+    queryClient.clear();
     localStorage.removeItem('access_token');
     localStorage.removeItem('refresh_token');
     localStorage.removeItem('user');

@@ -69,6 +69,9 @@ class Proyecto(models.Model):
 
     @property
     def ultimo_snapshot(self):
+        if hasattr(self, '_prefetched_objects_cache') and 'snapshots' in self._prefetched_objects_cache:
+            snaps = self._prefetched_objects_cache['snapshots']
+            return snaps[0] if snaps else None
         return self.snapshots.first()
 
     @property

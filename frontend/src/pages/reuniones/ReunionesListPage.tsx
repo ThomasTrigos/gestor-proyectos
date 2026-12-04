@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { useApiQuery } from '../../hooks/useApi';
 import client from '../../api/client';
 import { reunionesApi } from '../../api/reuniones';
+import { invalidateAppCaches } from '../../api/queryClient';
 import { Table } from '../../components/ui/Table';
 import { LoadingSpinner } from '../../components/ui/LoadingSpinner';
 import { Button } from '../../components/ui/Button';
@@ -51,7 +52,7 @@ export default function ReunionesListPage() {
     ? '/reuniones/'
     : '/reuniones/?solo_pendientes=true';
   const { data, isLoading, refetch } = useApiQuery<any>(['reuniones', tabActiva, isManagerOrHR], endpoint);
-  const { data: proyData } = useApiQuery<any>(['proyectos-lider-reuniones'], '/proyectos/');
+  const { data: proyData } = useApiQuery<any>(['proyectos', 'activos'], '/proyectos/');
   const esLiderAlgunProyecto = useMemo(() => {
     if (!user) return false;
     const proys = getResults<any>(proyData);
@@ -95,6 +96,7 @@ export default function ReunionesListPage() {
     try {
       setAccionLoading(id);
       await reunionesApi.completar(id);
+      invalidateAppCaches(['reuniones', 'calendario']);
       refetch();
 
       // Si la reunión no estaba completada y pertenece a un proyecto, sugerir actualización de salud (solo RRHH/Gerente)
@@ -173,6 +175,7 @@ export default function ReunionesListPage() {
       setMensaje(null);
       await client.delete(`/reuniones/${id}/`);
       setMensaje({ tipo: 'exito', texto: `Reunión "${titulo}" enviada a la papelera.` });
+      invalidateAppCaches(['reuniones', 'calendario']);
       refetch();
     } catch (err: any) {
       setMensaje({ tipo: 'error', texto: err.response?.data?.error || 'No se pudo mover a la papelera.' });
@@ -187,6 +190,7 @@ export default function ReunionesListPage() {
       setMensaje(null);
       await client.post(`/reuniones/${id}/restaurar/`);
       setMensaje({ tipo: 'exito', texto: `Reunión "${titulo}" restaurada exitosamente.` });
+      invalidateAppCaches(['reuniones', 'calendario']);
       refetch();
     } catch (err: any) {
       setMensaje({ tipo: 'error', texto: err.response?.data?.error || 'No se pudo restaurar.' });

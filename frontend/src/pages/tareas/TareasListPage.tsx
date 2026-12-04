@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { useApiQuery } from '../../hooks/useApi';
 import { tareasApi } from '../../api/tareas';
+import { invalidateAppCaches } from '../../api/queryClient';
 import { Table } from '../../components/ui/Table';
 import { LoadingSpinner } from '../../components/ui/LoadingSpinner';
 import { Button } from '../../components/ui/Button';
@@ -57,7 +58,7 @@ export default function TareasListPage() {
     ['tareas', isNonEmpleado ? 'all' : 'pendientes'],
     isNonEmpleado ? '/tareas/' : '/tareas/?solo_pendientes=true'
   );
-  const { data: proyData } = useApiQuery<any>(['proyectos-lider-tareas'], '/proyectos/');
+  const { data: proyData } = useApiQuery<any>(['proyectos', 'activos'], '/proyectos/');
   const proyectosLideradosIds = useMemo(() => {
     if (!user) return new Set<string>();
     const proys = getResults<any>(proyData);
@@ -99,6 +100,7 @@ export default function TareasListPage() {
     try {
       setCompletandoId(tareaId);
       await tareasApi.completar(tareaId);
+      invalidateAppCaches(['tareas', 'calendario', 'proyectos']);
       refetch();
 
       if (isNonEmpleado && t && (t.proyecto_id || t.proyecto)) {

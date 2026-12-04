@@ -3,6 +3,7 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { tareasApi } from '../../api/tareas';
 import { proyectosApi } from '../../api/proyectos';
 import { personalApi } from '../../api/personal';
+import { invalidateAppCaches } from '../../api/queryClient';
 import {
   Proyecto, Personal, PrioridadTarea, EstadoTarea, RolPersonal,
   PRIORIDAD_LABELS, ESTADO_TAREA_LABELS
@@ -156,6 +157,7 @@ export default function TareaFormPage() {
       } else {
         await tareasApi.create(payload);
       }
+      invalidateAppCaches(['tareas', 'calendario', 'proyectos']);
       navigate('/tareas');
     } catch (error: any) {
       console.error('Error al guardar tarea', error);

@@ -3,6 +3,8 @@ import { useAuth } from '../../hooks/useAuth';
 import { useBranding } from '../../contexts/BrandingContext';
 import { useTheme } from '../../contexts/ThemeContext';
 import { RolPersonal } from '../../types';
+import client from '../../api/client';
+import { queryClient } from '../../api/queryClient';
 import {
   LayoutDashboard,
   Building2,
@@ -30,6 +32,36 @@ export const Sidebar = () => {
   const isRRHH = user.rol === RolPersonal.RRHH;
   const isGerente = user.rol === RolPersonal.GERENTE;
   const isManagerOrHR = isRRHH || isGerente;
+
+  const prefetchGet = (key: any[], url: string) => {
+    queryClient.prefetchQuery({
+      queryKey: key,
+      queryFn: async () => (await client.get(url)).data,
+    });
+  };
+
+  const handlePrefetch = (route: 'empresas' | 'proyectos' | 'calendario' | 'reuniones' | 'financiacion' | 'tareas' | 'personal') => {
+    if (route === 'calendario') {
+      prefetchGet(['calendario-eventos', user.id], '/calendario/eventos/');
+    } else if (route === 'proyectos') {
+      prefetchGet(['proyectos', 'activos'], '/proyectos/');
+      if (isManagerOrHR) {
+        prefetchGet(['metricas-financieras-proyectos'], '/metricas/resumen-financiero/');
+      }
+    } else if (route === 'tareas') {
+      prefetchGet(['tareas', isManagerOrHR ? 'all' : 'pendientes'], isManagerOrHR ? '/tareas/' : '/tareas/?solo_pendientes=true');
+      prefetchGet(['proyectos', 'activos'], '/proyectos/');
+    } else if (route === 'reuniones') {
+      prefetchGet(['reuniones', 'activas', isManagerOrHR], isManagerOrHR ? '/reuniones/' : '/reuniones/?solo_pendientes=true');
+      prefetchGet(['proyectos', 'activos'], '/proyectos/');
+    } else if (route === 'empresas' && isManagerOrHR) {
+      prefetchGet(['empresas', 'activas'], '/empresas/');
+    } else if (route === 'financiacion' && isManagerOrHR) {
+      prefetchGet(['financiacion'], '/financiacion/');
+    } else if (route === 'personal' && isRRHH) {
+      prefetchGet(['personal'], '/personal/');
+    }
+  };
 
   return (
     <aside
@@ -114,6 +146,7 @@ export const Sidebar = () => {
           <NavLink
             to="/empresas"
             title="Empresas"
+            onMouseEnter={() => handlePrefetch('empresas')}
             className={({ isActive }) =>
               `flex items-center rounded-lg transition-colors ${
                 sidebarCollapsed ? 'justify-center p-2.5 w-11 h-11' : 'gap-3 p-2.5 text-sm font-medium w-full'
@@ -128,6 +161,7 @@ export const Sidebar = () => {
         <NavLink
           to="/proyectos"
           title="Proyectos"
+          onMouseEnter={() => handlePrefetch('proyectos')}
           className={({ isActive }) =>
             `flex items-center rounded-lg transition-colors ${
               sidebarCollapsed ? 'justify-center p-2.5 w-11 h-11' : 'gap-3 p-2.5 text-sm font-medium w-full'
@@ -141,6 +175,7 @@ export const Sidebar = () => {
         <NavLink
           to="/calendario"
           title="Calendario"
+          onMouseEnter={() => handlePrefetch('calendario')}
           className={({ isActive }) =>
             `flex items-center rounded-lg transition-colors ${
               sidebarCollapsed ? 'justify-center p-2.5 w-11 h-11' : 'gap-3 p-2.5 text-sm font-medium w-full'
@@ -154,6 +189,7 @@ export const Sidebar = () => {
         <NavLink
           to="/reuniones"
           title="Reuniones"
+          onMouseEnter={() => handlePrefetch('reuniones')}
           className={({ isActive }) =>
             `flex items-center rounded-lg transition-colors ${
               sidebarCollapsed ? 'justify-center p-2.5 w-11 h-11' : 'gap-3 p-2.5 text-sm font-medium w-full'
@@ -168,6 +204,7 @@ export const Sidebar = () => {
           <NavLink
             to="/financiacion"
             title="Financiación"
+            onMouseEnter={() => handlePrefetch('financiacion')}
             className={({ isActive }) =>
               `flex items-center rounded-lg transition-colors ${
                 sidebarCollapsed ? 'justify-center p-2.5 w-11 h-11' : 'gap-3 p-2.5 text-sm font-medium w-full'
@@ -182,6 +219,7 @@ export const Sidebar = () => {
         <NavLink
           to="/tareas"
           title={isRRHH ? 'Tareas Asignadas' : 'Tareas'}
+          onMouseEnter={() => handlePrefetch('tareas')}
           className={({ isActive }) =>
             `flex items-center rounded-lg transition-colors ${
               sidebarCollapsed ? 'justify-center p-2.5 w-11 h-11' : 'gap-3 p-2.5 text-sm font-medium w-full'
@@ -197,6 +235,7 @@ export const Sidebar = () => {
             <NavLink
               to="/personal"
               title="Personal"
+              onMouseEnter={() => handlePrefetch('personal')}
               className={({ isActive }) =>
                 `flex items-center rounded-lg transition-colors ${
                   sidebarCollapsed ? 'justify-center p-2.5 w-11 h-11' : 'gap-3 p-2.5 text-sm font-medium w-full'

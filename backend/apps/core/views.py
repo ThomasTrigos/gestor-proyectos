@@ -82,7 +82,7 @@ class AdjuntoViewSet(viewsets.ModelViewSet):
         instance.delete()
 
 class AuditLogViewSet(viewsets.ReadOnlyModelViewSet):
-    queryset = AuditLog.objects.all().order_by('-fecha')
+    queryset = AuditLog.objects.select_related('usuario_id').order_by('-fecha')
     serializer_class = AuditLogSerializer
     permission_classes = [EsRRHHoGerente]
     filterset_fields = {
@@ -104,7 +104,7 @@ class AuditLogViewSet(viewsets.ReadOnlyModelViewSet):
         return qs
 
 class RecordatorioViewSet(viewsets.ModelViewSet):
-    queryset = Recordatorio.objects.all().order_by('fecha', 'hora', '-created_at')
+    queryset = Recordatorio.objects.select_related('usuario').order_by('fecha', 'hora', '-created_at')
     serializer_class = RecordatorioSerializer
     permission_classes = [IsAuthenticated]
     filterset_fields = {
@@ -178,6 +178,115 @@ class RecordatorioViewSet(viewsets.ModelViewSet):
         recordatorio.completado = not recordatorio.completado
         recordatorio.save(update_fields=['completado'])
         return Response({'id': recordatorio.id, 'completado': recordatorio.completado})
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def calendario_eventos(request):
+    """
+    Endpoint unificado de alta velocidad para el Calendario de Actividades y Compromisos.
+    Consolida en 1 única petición HTTP (en vez de 6) los eventos visibles respetando
+    de forma estricta todos los permisos RBAC, aislamiento financiero, PHS y propiedad.
+    """
+    from apps.proyectos.serializers import ProyectoSerializer
+    from apps.tareas.serializers import TareaSerializer
+    from apps.reuniones.serializers import ReunionSerializer
+    from apps.financiacion.serializers import FinanciacionSerializer
+    from apps.personal.serializers import PersonalListSerializer
+
+    user = request.user
+    personal = getattr(user, 'personal', None)
+    es_directivo = bool(
+        user.is_superuser or user.is_staff or (personal and personal.rol in ['RRHH', 'GERENTE'])
+    )
+
+    if not es_directivo and not personal:
+        return Response({
+            'reuniones': [],
+            'tareas': [],
+            'recordatorios': [],
+            'proyectos': [],
+            'financiaciones': [],
+            'personal': [],
+        })
+
+    # 1. Proyectos (precargados sin N+1 y con enmascaramiento RBAC en ProyectoSerializer)
+    proyectos_qs = Proyecto.objects.select_related(
+        'empresa', 'lider_proyecto', 'perfil_dia0'
+    ).prefetch_related(
+        'estados__cambiado_por', 'equipo_asignaciones__personal', 'snapshots'
+    ).filter(
+        eliminado=False,
+        empresa__eliminado=False,
+    ).order_by('-created_at')
+
+    if not es_directivo:
+        proyectos_qs = proyectos_qs.filter(
+            Q(lider_proyecto=personal) | Q(equipo_asignaciones__personal=personal)
+        ).distinct()
+
+    # 2. Tareas (para EMPLEADO solo pendientes propias o de proyectos que lidera)
+    tareas_qs = Tarea.objects.select_related(
+        'proyecto__empresa', 'asignado_a', 'asignado_por', 'columna_kanban'
+    ).filter(
+        proyecto__eliminado=False,
+        proyecto__empresa__eliminado=False,
+    ).order_by('-created_at')
+
+    if not es_directivo:
+        tareas_qs = tareas_qs.filter(
+            Q(asignado_a=personal) |
+            Q(proyecto__lider_proyecto=personal) |
+            Q(proyecto__equipo_asignaciones__personal=personal, proyecto__equipo_asignaciones__es_lider=True)
+        ).exclude(estado__in=['COMPLETADA', 'CANCELADA']).distinct()
+
+    # 3. Reuniones (para EMPLEADO solo pendientes en las que participa o lidera)
+    reuniones_qs = Reunion.objects.select_related(
+        'proyecto__empresa', 'creado_por'
+    ).prefetch_related(
+        'participantes_internos__personal', 'participantes_externos'
+    ).filter(
+        eliminado=False
+    ).filter(
+        Q(proyecto__isnull=True) | Q(proyecto__eliminado=False, proyecto__empresa__eliminado=False)
+    ).order_by('-fecha_hora_inicio')
+
+    if not es_directivo:
+        reuniones_qs = reuniones_qs.filter(completada=False).filter(
+            Q(proyecto__equipo_asignaciones__personal=personal) |
+            Q(proyecto__lider_proyecto=personal) |
+            Q(participantes_internos__personal=personal) |
+            Q(creado_por=personal)
+        ).distinct()
+
+    # 4. Recordatorios (estrictamente propios para EMPLEADO)
+    recordatorios_qs = Recordatorio.objects.select_related('usuario').order_by('fecha', 'hora', '-created_at')
+    if not es_directivo:
+        recordatorios_qs = recordatorios_qs.filter(usuario=personal)
+
+    # 5. Financiación y Personal (exclusivos para RRHH y GERENTE)
+    if es_directivo:
+        financiaciones_qs = Financiacion.objects.select_related(
+            'proyecto', 'empresa'
+        ).prefetch_related('cuotas').filter(
+            proyecto__eliminado=False,
+            proyecto__empresa__eliminado=False,
+        ).order_by('-created_at')
+        personal_qs = Personal.objects.filter(activo=True).order_by('nombre', 'apellido')
+        financiaciones_data = FinanciacionSerializer(financiaciones_qs, many=True, context={'request': request}).data
+        personal_data = PersonalListSerializer(personal_qs, many=True, context={'request': request}).data
+    else:
+        financiaciones_data = []
+        personal_data = []
+
+    return Response({
+        'reuniones': ReunionSerializer(reuniones_qs, many=True, context={'request': request}).data,
+        'tareas': TareaSerializer(tareas_qs, many=True, context={'request': request}).data,
+        'recordatorios': RecordatorioSerializer(recordatorios_qs, many=True, context={'request': request}).data,
+        'proyectos': ProyectoSerializer(proyectos_qs, many=True, context={'request': request}).data,
+        'financiaciones': financiaciones_data,
+        'personal': personal_data,
+    })
 
 
 @api_view(['GET'])

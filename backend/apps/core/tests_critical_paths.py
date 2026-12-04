@@ -872,3 +872,93 @@ class CriticalPath7LiderRecordatoriosCalendarioTests(BaseCriticalPathTestCase):
         )
         self.assertEqual(avisos_internos.count(), 2)
 
+    def test_calendario_eventos_unificado_respeta_rbac_estricto_y_sin_n_plus_1(self):
+        """El endpoint rápido /api/calendario/eventos/ mantiene aislamiento total por rol y evita tormentas SQL."""
+        # Sin autenticación -> 401
+        self.client.force_authenticate(user=None)
+        self.assertEqual(self.client.get('/api/calendario/eventos/').status_code, 401)
+
+        # Preparar datos sensibles, completados y ajenos
+        Financiacion.objects.create(
+            proyecto=self.proyecto,
+            empresa=self.empresa,
+            monto_total=Decimal('900000.00'),
+            moneda='ARS',
+            fecha_acuerdo=timezone.localdate(),
+        )
+        ProyectoDia0.objects.create(proyecto=self.proyecto, presupuesto_base=Decimal('50000.00'), phs_inicial=84)
+        ProyectoSnapshot.objects.create(proyecto=self.proyecto, numero_corte=1, pv=20.0, ev=20.0, ac=Decimal('5000.00'), phs=82)
+
+        Recordatorio.objects.create(usuario=self.empleado, titulo='Nota propia Lucía', fecha=timezone.localdate())
+        Recordatorio.objects.create(usuario=self.rrhh, titulo='Nota privada RRHH', fecha=timezone.localdate())
+
+        Tarea.objects.create(
+            proyecto=self.proyecto,
+            asignado_a=self.empleado,
+            titulo='Tarea Pendiente Lucía',
+            descripcion='Activa',
+            prioridad='ALTA',
+            estado='PENDIENTE',
+            fecha_limite=timezone.localdate() + timedelta(days=3),
+        )
+        Tarea.objects.create(
+            proyecto=self.proyecto,
+            asignado_a=self.empleado,
+            titulo='Tarea Ya Completada',
+            descripcion='Finalizada',
+            prioridad='MEDIA',
+            estado='COMPLETADA',
+            fecha_limite=timezone.localdate() + timedelta(days=1),
+        )
+        Reunion.objects.create(
+            proyecto=self.proyecto,
+            titulo='Reunión Pendiente',
+            tipo_reunion='VIRTUAL',
+            completada=False,
+            fecha_hora_inicio=timezone.now() + timedelta(days=1),
+        )
+        Reunion.objects.create(
+            proyecto=self.proyecto,
+            titulo='Reunión Ya Realizada',
+            tipo_reunion='VIRTUAL',
+            completada=True,
+            fecha_hora_inicio=timezone.now() - timedelta(days=1),
+        )
+
+        # 1. EMPLEADO recibe solo sus pendientes y sus notas, sin finanzas, sin PHS, sin estados ni personal global
+        self.client.force_authenticate(user=self.user_empleado)
+        res_emp = self.client.get('/api/calendario/eventos/')
+        self.assertEqual(res_emp.status_code, 200)
+        self.assertEqual(res_emp.data['financiaciones'], [])
+        self.assertEqual(res_emp.data['personal'], [])
+        self.assertEqual([r['titulo'] for r in res_emp.data['recordatorios']], ['Nota propia Lucía'])
+        self.assertEqual([t['titulo'] for t in res_emp.data['tareas']], ['Tarea Pendiente Lucía'])
+        self.assertEqual([m['titulo'] for m in res_emp.data['reuniones']], ['Reunión Pendiente'])
+        self.assertEqual(len(res_emp.data['proyectos']), 1)
+        self.assertIsNone(res_emp.data['proyectos'][0]['phs_actual'])
+        self.assertEqual(res_emp.data['proyectos'][0]['estados'], [])
+
+        # 2. GERENTE recibe vista completa y número acotado de consultas SQL (sin N+1 al escalar proyectos)
+        for idx in range(6):
+            p_extra = Proyecto.objects.create(
+                nombre=f'Proyecto Escala {idx}',
+                descripcion='Test N+1',
+                empresa=self.empresa,
+                tipo_servicio=['DESARROLLO'],
+                lider_proyecto=self.lider,
+            )
+            EstadoProyecto.objects.create(proyecto=p_extra, estado='TRABAJANDO', razon_cambio='Inicio', cambiado_por=self.rrhh)
+            ProyectoSnapshot.objects.create(proyecto=p_extra, numero_corte=1, pv=10.0, ev=10.0, ac=Decimal('1000.00'), phs=79)
+
+        self.client.force_authenticate(user=self.user_gerente)
+        from django.test.utils import CaptureQueriesContext
+        from django.db import connection
+        with CaptureQueriesContext(connection) as ctx:
+            res_ger = self.client.get('/api/calendario/eventos/')
+        self.assertEqual(res_ger.status_code, 200)
+        self.assertLessEqual(len(ctx.captured_queries), 15)
+        self.assertEqual(len(res_ger.data['financiaciones']), 1)
+        self.assertGreaterEqual(len(res_ger.data['personal']), 4)
+        self.assertEqual(len(res_ger.data['proyectos']), 7)
+
+

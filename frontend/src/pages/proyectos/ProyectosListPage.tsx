@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { useApiQuery } from '../../hooks/useApi';
 import client from '../../api/client';
+import { invalidateAppCaches } from '../../api/queryClient';
 import { Table } from '../../components/ui/Table';
 import { LoadingSpinner } from '../../components/ui/LoadingSpinner';
 import { Button } from '../../components/ui/Button';
@@ -32,7 +33,7 @@ export default function ProyectosListPage() {
     ['metricas-financieras-proyectos'],
     '/metricas/resumen-financiero/',
     undefined,
-    { enabled: isManagerOrHR, refetchOnMount: 'always', staleTime: 0 }
+    { enabled: isManagerOrHR }
   );
 
   const [searchTerm, setSearchTerm] = useState('');
@@ -150,8 +151,9 @@ export default function ProyectosListPage() {
       setMensaje(null);
       await client.delete(`/proyectos/${id}/`);
       setMensaje({ tipo: 'exito', texto: `Proyecto "${nombre}" enviado a la papelera.` });
+      invalidateAppCaches(['proyectos', 'calendario', 'tareas', 'reuniones']);
       refetch();
-      refetchFinData();
+      if (isManagerOrHR) refetchFinData();
     } catch (err: any) {
       setMensaje({ tipo: 'error', texto: err.response?.data?.error || 'No se pudo mover a la papelera.' });
     } finally {
@@ -165,8 +167,9 @@ export default function ProyectosListPage() {
       setMensaje(null);
       await client.post(`/proyectos/${id}/restaurar/`);
       setMensaje({ tipo: 'exito', texto: `Proyecto "${nombre}" restaurado exitosamente.` });
+      invalidateAppCaches(['proyectos', 'calendario', 'tareas', 'reuniones']);
       refetch();
-      refetchFinData();
+      if (isManagerOrHR) refetchFinData();
     } catch (err: any) {
       setMensaje({ tipo: 'error', texto: err.response?.data?.error || 'No se pudo restaurar.' });
     } finally {

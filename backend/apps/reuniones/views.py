@@ -10,6 +10,7 @@ from .models import Reunion
 from .serializers import ReunionSerializer
 from apps.personal.permissions import EsRRHH, EsRRHHoGerente
 from apps.core.services.email_service import (
+    despachar_en_background,
     enviar_email_reunion,
     enviar_email_modificacion_reunion,
     obtener_personal_involucrado_reunion,
@@ -151,7 +152,7 @@ class ReunionViewSet(viewsets.ModelViewSet):
 
         reunion = serializer.save(creado_por=personal)
         ics_content = generar_ics_reunion(reunion)
-        enviar_email_reunion(reunion, ics_content)
+        despachar_en_background(enviar_email_reunion, reunion, ics_content)
 
     def perform_update(self, serializer):
         from apps.core.models import Recordatorio
@@ -214,19 +215,17 @@ class ReunionViewSet(viewsets.ModelViewSet):
         if cambios:
             try:
                 ics_content = generar_ics_reunion(reunion, es_actualizacion=True)
-                enviar_email_modificacion_reunion(reunion, cambios, ics_content)
+                despachar_en_background(enviar_email_modificacion_reunion, reunion, cambios, ics_content)
             except Exception:
                 pass
 
-            # Crear notificación interna (Recordatorio) para cada participante involucrado
+            # Crear notificación interna (Recordatorio) en lote para cada participante involucrado
             try:
                 inicio_dt = timezone.localtime(reunion.fecha_hora_inicio) if timezone.is_aware(reunion.fecha_hora_inicio) else reunion.fecha_hora_inicio
                 involucrados = obtener_personal_involucrado_reunion(reunion)
                 resumen_cambios = "; ".join(cambios)
-                for p_inv in involucrados:
-                    if personal and p_inv.id == personal.id:
-                        continue
-                    Recordatorio.objects.create(
+                avisos_nuevos = [
+                    Recordatorio(
                         usuario=p_inv,
                         titulo=f"Reunión modificada: {reunion.titulo}",
                         descripcion=f"Se modificó una reunión en la que participas ({resumen_cambios}).",
@@ -235,6 +234,11 @@ class ReunionViewSet(viewsets.ModelViewSet):
                         prioridad='ALTA',
                         email_destino=p_inv.email,
                     )
+                    for p_inv in involucrados
+                    if not (personal and p_inv.id == personal.id)
+                ]
+                if avisos_nuevos:
+                    Recordatorio.objects.bulk_create(avisos_nuevos)
             except Exception:
                 pass
 

@@ -103,8 +103,10 @@ class ProyectoViewSet(viewsets.ModelViewSet):
         user = self.request.user
         es_directivo = usuario_puede_ver_finanzas(user)
         papelera = (self.request.query_params.get('papelera', 'false').lower() == 'true') and es_directivo
-        base_qs = Proyecto.objects.select_related('empresa', 'lider_proyecto').prefetch_related(
-            'estados', 'equipo_asignaciones__personal'
+        base_qs = Proyecto.objects.select_related(
+            'empresa', 'lider_proyecto', 'perfil_dia0'
+        ).prefetch_related(
+            'estados__cambiado_por', 'equipo_asignaciones__personal', 'snapshots'
         )
         if papelera:
             qs = base_qs.filter(eliminado=True).order_by('-fecha_eliminacion')

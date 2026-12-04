@@ -172,10 +172,11 @@ class TareaViewSet(viewsets.ModelViewSet):
                     tarea.columna_kanban = col_match
                     tarea.save(update_fields=['columna_kanban'])
 
-        # 3. Notificaciones por email e iCalendar
+        # 3. Notificaciones por email e iCalendar (en segundo plano para respuesta inmediata)
         try:
+            from apps.core.services.email_service import despachar_en_background
             ics_content = generar_ics_tarea(tarea)
-            enviar_email_tarea(tarea, ics_content)
+            despachar_en_background(enviar_email_tarea, tarea, ics_content)
             tarea.notificado_email = True
             tarea.notificado_icalendar = True
             tarea.save(update_fields=['notificado_email', 'notificado_icalendar'])

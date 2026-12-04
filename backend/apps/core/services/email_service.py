@@ -1,9 +1,36 @@
 import logging
+import sys
+import threading
 from django.core.mail import get_connection, EmailMultiAlternatives
 from django.conf import settings
+from django.db import close_old_connections
 from django.utils.html import escape
 
 logger = logging.getLogger(__name__)
+
+
+def despachar_en_background(fn, *args, **kwargs):
+    """
+    Ejecuta tareas de envío de correo en un hilo secundario no bloqueante en producción/desarrollo
+    para que las peticiones HTTP (crear/mover reuniones o tareas) respondan al instante (<150ms),
+    manteniendo ejecución síncrona determinista durante la corrida de tests automatizados.
+    """
+    email_backend = getattr(settings, 'EMAIL_BACKEND', '')
+    if 'test' in sys.argv or email_backend.endswith('locmem.EmailBackend'):
+        return fn(*args, **kwargs)
+
+    def _runner():
+        close_old_connections()
+        try:
+            fn(*args, **kwargs)
+        except Exception as exc:
+            logger.error(f"Error en tarea de email en segundo plano ({fn.__name__}): {exc}")
+        finally:
+            close_old_connections()
+
+    hilo = threading.Thread(target=_runner, daemon=True)
+    hilo.start()
+    return True
 
 
 def obtener_conexion_email(config_especifica=None):

@@ -10,6 +10,7 @@ import {
   ESTADO_TAREA_LABELS, TipoServicio, TIPO_SERVICIO_LABELS
 } from '../../types';
 import client from '../../api/client';
+import { invalidateAppCaches } from '../../api/queryClient';
 import Card from '../../components/ui/Card';
 import Badge from '../../components/ui/Badge';
 import Button from '../../components/ui/Button';
@@ -88,6 +89,7 @@ export default function ProyectoDetallePage() {
   const handleCompletarTarea = async (tareaId: string) => {
     try {
       await tareasApi.completar(tareaId);
+      invalidateAppCaches(['tareas', 'calendario', 'proyectos']);
       const tRes = await client.get(`/tareas/?proyecto=${id}`);
       setTareas(tRes.data.results || tRes.data || []);
       if (isManagerOrHR) {
@@ -103,6 +105,7 @@ export default function ProyectoDetallePage() {
   const handleToggleReunion = async (reunionId: string) => {
     try {
       await reunionesApi.completar(reunionId);
+      invalidateAppCaches(['reuniones', 'calendario']);
       const rRes = await client.get(`/reuniones/?proyecto=${id}`);
       setReuniones(rRes.data.results || rRes.data || []);
       if (isManagerOrHR) {
@@ -206,6 +209,7 @@ export default function ProyectoDetallePage() {
       });
 
       // Recargar datos del proyecto (el miembro se auto-agrega si no estaba en el equipo) y las tareas
+      invalidateAppCaches(['tareas', 'calendario', 'proyectos']);
       await fetchProyecto();
       const tRes = await client.get(`/tareas/?proyecto=${id}`);
       setTareas(tRes.data.results || tRes.data || []);

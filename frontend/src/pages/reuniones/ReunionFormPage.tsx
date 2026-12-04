@@ -3,6 +3,7 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { reunionesApi } from '../../api/reuniones';
 import { proyectosApi } from '../../api/proyectos';
 import { personalApi } from '../../api/personal';
+import { invalidateAppCaches } from '../../api/queryClient';
 import {
   Proyecto, Personal, TipoReunion, RolPersonal,
   TIPO_REUNION_LABELS
@@ -234,6 +235,7 @@ export default function ReunionFormPage() {
       } else {
         await reunionesApi.create(payload as any);
       }
+      invalidateAppCaches(['reuniones', 'calendario', 'recordatorios']);
       navigate('/reuniones');
     } catch (error: any) {
       console.error('Error al guardar reunión', error);

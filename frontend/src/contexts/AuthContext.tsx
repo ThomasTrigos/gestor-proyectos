@@ -34,14 +34,24 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   }, []);
 
   const login = async (credentials: LoginRequest) => {
-    const id = credentials.identificador || credentials.username || credentials.email || '';
+    const id = (credentials.identificador || credentials.username || credentials.email || '').trim();
     const payload = {
       identificador: id,
       username: id,
       email: id,
       password: credentials.password,
     };
-    const response = await client.post<LoginResponse>('/auth/login/', payload);
+
+    // Limpiar tokens residuales en cliente antes de iniciar nueva autenticación
+    localStorage.removeItem('access_token');
+    localStorage.removeItem('refresh_token');
+    localStorage.removeItem('user');
+    delete client.defaults.headers.common['Authorization'];
+
+    // Timeout de 65s para absorber el cold-start (~50s) del plan gratuito de Render + Neon
+    const response = await client.post<LoginResponse>('/auth/login/', payload, {
+      timeout: 65000,
+    });
     const { access, refresh, user } = response.data;
     
     // Limpiar cualquier caché previa antes de activar la nueva sesión (aislamiento estricto por usuario/rol)

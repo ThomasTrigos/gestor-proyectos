@@ -176,8 +176,8 @@ REST_FRAMEWORK = {
     'DEFAULT_THROTTLE_RATES': {
         'anon': '100/min',
         'user': '500/min',
-        'auth_login': '5/min',
-        'auth_login_identificador': '5/min',
+        'auth_login': '15/min',
+        'auth_login_identificador': '10/min',
         'invitaciones_publicas': '10/min',
         'ia_analisis': '15/min',
     },

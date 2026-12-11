@@ -962,3 +962,67 @@ class CriticalPath7LiderRecordatoriosCalendarioTests(BaseCriticalPathTestCase):
         self.assertEqual(len(res_ger.data['proyectos']), 7)
 
 
+# ==============================================================================
+# CAMINO CRÍTICO 8: RESILIENCIA DE LOGIN Y AUTO-INICIALIZACIÓN NO DESTRUCTIVA
+# ==============================================================================
+class LoginResilienceAndBootstrapTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.client = APIClient()
+
+    def test_auto_inicializacion_cuando_base_de_datos_esta_vacia(self):
+        """Si un contenedor arranca con 0 usuarios, el primer intento de login auto-inicializa las 6 cuentas base."""
+        User.objects.all().delete()
+        self.assertEqual(User.objects.count(), 0)
+
+        res = self.client.post('/api/auth/login/', {
+            'identificador': 'admin',
+            'password': 'admin1234',
+        })
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(User.objects.count(), 6)
+        self.assertEqual(res.data['user']['username'], 'admin')
+
+    def test_ensure_initial_users_no_sobrescribe_usuarios_existentes(self):
+        """ensure_initial_users sin --reset-passwords no altera contraseñas ni usuarios cuando la BD ya tiene cuentas."""
+        from django.core.management import call_command
+
+        custom_admin = User.objects.create_user(username='admin', email='admin@gestor.com', password='MiClavePersonalizada99!')
+        call_command('ensure_initial_users', verbosity=0)
+
+        custom_admin.refresh_from_db()
+        self.assertTrue(custom_admin.check_password('MiClavePersonalizada99!'))
+        self.assertEqual(User.objects.count(), 1)
+
+    def test_login_tolera_espacios_copiar_pegar_y_diagnostica_bloq_mayus_y_clave_anterior(self):
+        """Tolera espacios invisibles al copiar/pegar y diagnostica Bloq Mayús o contraseñas viejas autocompletadas."""
+        from django.core.management import call_command
+
+        User.objects.all().delete()
+        call_command('ensure_initial_users', verbosity=0)
+
+        # 1. Espacios invisibles al copiar/pegar de una tabla
+        res_spaces = self.client.post('/api/auth/login/', {
+            'identificador': '  rrhh  ',
+            'password': 'rrhh1234  \n',
+        })
+        self.assertEqual(res_spaces.status_code, 200)
+
+        # 2. Bloq Mayús activado (RRHH1234 en lugar de rrhh1234) -> 401 con diagnóstico explícito
+        res_caps = self.client.post('/api/auth/login/', {
+            'identificador': 'RRHH',
+            'password': 'RRHH1234',
+        })
+        self.assertEqual(res_caps.status_code, 401)
+        self.assertIn('Bloq Mayús', res_caps.data['error'])
+
+        # 3. Contraseña vieja retirada autocompletada por el navegador -> 401 con aviso específico
+        res_old = self.client.post('/api/auth/login/', {
+            'identificador': 'admin',
+            'password': 'AdminPassword2026!',
+        })
+        self.assertEqual(res_old.status_code, 401)
+        self.assertIn('versión anterior', res_old.data['error'])
+
+
+

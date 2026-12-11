@@ -68,7 +68,7 @@ class Command(BaseCommand):
         user_admin = User.objects.create_superuser(
             username='admin',
             email='admin@gestor.com',
-            password='AdminPassword2026!',
+            password='admin1234',
             first_name='Admin',
             last_name='General'
         )
@@ -88,7 +88,7 @@ class Command(BaseCommand):
         user_rrhh = User.objects.create_user(
             username='rrhh',
             email='rrhh@empresa.com',
-            password='RrhhPassword2026!',
+            password='rrhh1234',
             first_name='Valeria',
             last_name='Martínez'
         )
@@ -108,7 +108,7 @@ class Command(BaseCommand):
         user_gerente = User.objects.create_user(
             username='gerente',
             email='gerente@empresa.com',
-            password='GerentePassword2026!',
+            password='gerente1234',
             first_name='Esteban',
             last_name='Gómez'
         )
@@ -128,7 +128,7 @@ class Command(BaseCommand):
         user_dev1 = User.objects.create_user(
             username='pedro.dev',
             email='pedro.dev@empresa.com',
-            password='EmpleadoPassword2026!',
+            password='pedro1234',
             first_name='Pedro',
             last_name='Sánchez'
         )
@@ -148,7 +148,7 @@ class Command(BaseCommand):
         user_dev2 = User.objects.create_user(
             username='lucia.dev',
             email='lucia.dev@empresa.com',
-            password='EmpleadoPassword2026!',
+            password='lucia1234',
             first_name='Lucía',
             last_name='Fernández'
         )
@@ -168,7 +168,7 @@ class Command(BaseCommand):
         user_dev3 = User.objects.create_user(
             username='tomas.dev',
             email='tomas.dev@empresa.com',
-            password='EmpleadoPassword2026!',
+            password='tomas1234',
             first_name='Tomás',
             last_name='Navarro'
         )

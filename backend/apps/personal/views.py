@@ -29,6 +29,21 @@ class LoginView(APIView):
     throttle_classes = [ScopedRateThrottle, LoginIdentifierRateThrottle]
     throttle_scope = 'auth_login'
 
+    CLAVES_ANTERIORES_RETIRADAS = {
+        'AdminPassword2026!',
+        'RrhhPassword2026!',
+        'GerentePassword2026!',
+        'EmpleadoPassword2026!',
+    }
+    CUENTAS_DEMO_INICIALES = {
+        'admin',
+        'rrhh',
+        'gerente',
+        'pedro.dev',
+        'lucia.dev',
+        'tomas.dev',
+    }
+
     def post(self, request):
         identificador = (
             request.data.get('identificador')
@@ -37,6 +52,8 @@ class LoginView(APIView):
             or ''
         ).strip()
         password = request.data.get('password', '')
+        if not isinstance(password, str):
+            password = str(password or '')
 
         if not identificador or not password:
             return Response(
@@ -44,12 +61,26 @@ class LoginView(APIView):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
+        # Auto-inicialización segura: si la instancia acaba de crearse con BD vacía (0 usuarios),
+        # crea las 6 cuentas iniciales de forma no destructiva antes de validar el login.
+        if not User.objects.exists():
+            try:
+                from django.core.management import call_command
+                call_command('ensure_initial_users', verbosity=0)
+            except Exception:
+                pass
+
         # Buscar usuario por nombre de usuario (username) o por correo electrónico (email)
         user = User.objects.filter(
             Q(username__iexact=identificador) | Q(email__iexact=identificador)
         ).first()
 
-        if not user or not user.check_password(password):
+        password_valida = bool(user and user.check_password(password))
+        # Tolerar espacios o saltos de línea invisibles arrastrados al copiar y pegar credenciales
+        if not password_valida and user and password != password.strip() and password.strip():
+            password_valida = user.check_password(password.strip())
+
+        if not user or not password_valida:
             try:
                 import uuid
                 from apps.core.models import AuditLog
@@ -67,6 +98,40 @@ class LoginView(APIView):
                 )
             except Exception:
                 pass
+
+            pwd_clean = password.strip()
+            if user and pwd_clean and (
+                user.check_password(password.swapcase())
+                or user.check_password(pwd_clean.swapcase())
+            ):
+                return Response(
+                    {
+                        'error': (
+                            'Credenciales inválidas: parece tener Bloq Mayús (Caps Lock) activado. '
+                            'Desactívelo e intente nuevamente.'
+                        )
+                    },
+                    status=status.HTTP_401_UNAUTHORIZED
+                )
+
+            if (
+                user
+                and user.username.lower() in self.CUENTAS_DEMO_INICIALES
+                and (
+                    pwd_clean in self.CLAVES_ANTERIORES_RETIRADAS
+                    or pwd_clean.swapcase() in self.CLAVES_ANTERIORES_RETIRADAS
+                )
+            ):
+                return Response(
+                    {
+                        'error': (
+                            'Se detectó una contraseña de una versión anterior (posiblemente autocompletada por su navegador). '
+                            'Utilice la contraseña actual unificada y verifique con el ícono del ojo qué texto envió el navegador.'
+                        )
+                    },
+                    status=status.HTTP_401_UNAUTHORIZED
+                )
+
             return Response(
                 {'error': 'Credenciales inválidas. Verifique el usuario/email y la contraseña.'},
                 status=status.HTTP_401_UNAUTHORIZED

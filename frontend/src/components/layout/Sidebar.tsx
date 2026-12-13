@@ -247,7 +247,7 @@ export const Sidebar = () => {
             </NavLink>
             <NavLink
               to="/auditoria"
-              title="Auditoría"
+              title="Auditoría y Seguridad"
               className={({ isActive }) =>
                 `flex items-center rounded-lg transition-colors ${
                   sidebarCollapsed ? 'justify-center p-2.5 w-11 h-11' : 'gap-3 p-2.5 text-sm font-medium w-full'
@@ -255,7 +255,7 @@ export const Sidebar = () => {
               }
             >
               <Activity size={20} className="shrink-0" />
-              {!sidebarCollapsed && <span className="truncate">Auditoría</span>}
+              {!sidebarCollapsed && <span className="truncate">Auditoría y Seguridad</span>}
             </NavLink>
           </>
         )}

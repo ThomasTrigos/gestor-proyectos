@@ -74,9 +74,13 @@ export default function LoginPage() {
           err.response.data?.detail ||
           'Credenciales inválidas. Verifique el usuario/email y la contraseña.'
         );
-      } else if (err.response.status === 429) {
+      } else if (err.response.status === 403 || err.response.status === 429) {
         setServerStatus('online');
-        setError('Demasiados intentos de inicio de sesión seguidos. Aguarde 1 minuto e intente nuevamente.');
+        setError(
+          err.response.data?.error ||
+          err.response.data?.detail ||
+          'Demasiados intentos de inicio de sesión seguidos. Aguarde unos minutos e intente nuevamente.'
+        );
       } else {
         setError(
           `Error del servidor (${err.response.status}): ${

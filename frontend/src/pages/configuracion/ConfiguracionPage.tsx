@@ -580,6 +580,30 @@ export default function ConfiguracionPage() {
             </p>
           </div>
 
+          {user?.rol === RolPersonal.RRHH && (
+            <div className="p-4 bg-indigo-50 border border-indigo-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-lg bg-indigo-100 text-indigo-700 flex items-center justify-center shrink-0">
+                  <Shield className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="font-bold text-gray-900 text-sm">
+                    Seguridad Perimetral: GeoIP Regional y Bloqueos Fail2Ban
+                  </h3>
+                  <p className="text-xs text-gray-600">
+                    Visualizá IPs o cuentas bloqueadas para desbloquearlas con un clic y configurá los países habilitados del Cono Sur.
+                  </p>
+                </div>
+              </div>
+              <Link to="/auditoria?tab=seguridad">
+                <Button variant="primary" size="sm" className="flex items-center gap-1.5 shrink-0">
+                  <span>Gestionar Bloqueos y GeoIP</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </Button>
+              </Link>
+            </div>
+          )}
+
           {/* Alerta de cambio de contraseña */}
           {mensajePassword && (
             <div

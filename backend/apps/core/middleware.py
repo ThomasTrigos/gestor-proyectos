@@ -85,3 +85,101 @@ class SecurityHeadersMiddleware:
                 response['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains; preload'
 
         return response
+
+
+class SecurityPerimeterMiddleware:
+    """
+    Capa de Defensa Perimetral en Tiempo Real:
+    1. Filtro GeoIP configurable (por defecto Cono Sur: AR, UY, CL, PY, BO), eximiendo /api/health/,
+       preflights OPTIONS, redes privadas/locales y la lista blanca administrativa.
+    2. Verificación instantánea de IPs baneadas globalmente por el motor Fail2Ban (IP_GLOBAL / HONEYPOT / MANUAL).
+    3. Detección proactiva de rutas trampa (Honeypots) típicas de bots y escáneres (/.env, /wp-login.php, etc.).
+    """
+    RUTAS_EXENTAS_PREFIJOS = (
+        '/api/health',
+    )
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        if request.method == 'OPTIONS':
+            return self.get_response(request)
+
+        path_clean = (request.path or '/').rstrip('/') or '/'
+        if any(path_clean == pref or path_clean.startswith(pref + '/') for pref in self.RUTAS_EXENTAS_PREFIJOS):
+            return self.get_response(request)
+
+        client_ip = _extraer_ip_segura(request) or ''
+        cf_country = request.META.get('HTTP_CF_IPCOUNTRY', '')
+
+        from django.http import JsonResponse
+        from django.utils import timezone
+        from apps.core.services.geoip_service import (
+            es_ip_privada_o_local,
+            ip_en_lista_blanca,
+            obtener_nombre_pais,
+            obtener_pais_ip,
+        )
+        from apps.core.services.security_jail_service import (
+            es_ruta_honeypot,
+            obtener_snapshot_seguridad,
+            registrar_bloqueo_honeypot,
+            registrar_evento_geoip_bloqueado,
+        )
+
+        snap = obtener_snapshot_seguridad()
+
+        # Lista blanca administrativa exime tanto de GeoIP como de Fail2Ban
+        if client_ip and ip_en_lista_blanca(client_ip, snap['ips_lista_blanca']):
+            return self.get_response(request)
+
+        # 1. Evaluación GeoIP (solo sobre IPs públicas globales)
+        if snap['geoip_activo'] and client_ip and not es_ip_privada_o_local(client_ip):
+            pais = obtener_pais_ip(client_ip, fallback_cf_country=cf_country)
+            if pais not in snap['paises_permitidos']:
+                registrar_evento_geoip_bloqueado(client_ip, pais, request.path)
+                nombre_pais = obtener_nombre_pais(pais)
+                return JsonResponse(
+                    {
+                        'error': (
+                            f'Acceso restringido por política geográfica regional '
+                            f'(ubicación detectada: {nombre_pais} [{pais}]).'
+                        ),
+                        'code': 'geoip_blocked',
+                        'country': pais,
+                    },
+                    status=403,
+                )
+
+        # 2. Evaluación de Baneo Global de IP (Fail2Ban Nivel 2 / Honeypot / Manual)
+        if snap['fail2ban_activo'] and client_ip:
+            ban_ip = snap['ip_bans'].get(client_ip)
+            now = timezone.now()
+            if ban_ip and ban_ip['expira_en'] > now:
+                minutos = max(1, int((ban_ip['expira_en'] - now).total_seconds() // 60) + 1)
+                return JsonResponse(
+                    {
+                        'error': (
+                            f'Su dirección IP ({client_ip}) se encuentra bloqueada temporalmente '
+                            f'por actividad sospechosa ({minutos} min restantes).'
+                        ),
+                        'code': 'ip_banned',
+                        'expira_en': ban_ip['expira_en'].isoformat(),
+                    },
+                    status=403,
+                )
+
+        # 3. Evaluación de Rutas Trampa (Honeypot contra escáneres automatizados)
+        if snap['honeypot_activo'] and client_ip and es_ruta_honeypot(request.path):
+            registrar_bloqueo_honeypot(client_ip, request.path, cf_country=cf_country)
+            return JsonResponse(
+                {
+                    'error': 'Acceso bloqueado por detección de escaneo automatizado.',
+                    'code': 'honeypot_banned',
+                },
+                status=403,
+            )
+
+        return self.get_response(request)
+

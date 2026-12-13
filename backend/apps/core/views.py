@@ -4,12 +4,25 @@ from rest_framework.decorators import api_view, permission_classes, action
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
-from .models import Adjunto, AuditLog, Recordatorio, ConfiguracionEmail, ConfiguracionIA
-from .serializers import (
-    AdjuntoSerializer, AuditLogSerializer, RecordatorioSerializer,
-    ConfiguracionEmailSerializer, ConfiguracionIASerializer
+from .models import (
+    Adjunto,
+    AuditLog,
+    BloqueoSeguridad,
+    ConfiguracionEmail,
+    ConfiguracionIA,
+    ConfiguracionSeguridad,
+    Recordatorio,
 )
-from apps.personal.permissions import EsRRHHoGerente, EsGerente
+from .serializers import (
+    AdjuntoSerializer,
+    AuditLogSerializer,
+    BloqueoSeguridadSerializer,
+    ConfiguracionEmailSerializer,
+    ConfiguracionIASerializer,
+    ConfiguracionSeguridadSerializer,
+    RecordatorioSerializer,
+)
+from apps.personal.permissions import EsRRHH, EsRRHHoGerente, EsGerente
 from apps.proyectos.models import Proyecto, EstadoProyecto
 from apps.tareas.models import Tarea
 from apps.reuniones.models import Reunion
@@ -652,4 +665,231 @@ class ConfiguracionIAViewSet(viewsets.ModelViewSet):
         config.activo = True
         config.save()
         return Response({'ok': True, 'mensaje': f'{config.nombre} establecido como proveedor predeterminado.'})
+
+
+@api_view(['GET', 'PATCH', 'PUT'])
+@permission_classes([EsRRHH])
+def seguridad_configuracion_view(request):
+    """
+    Consulta y actualiza la política de Seguridad Perimetral (GeoIP Cono Sur + Fail2Ban de 2 niveles).
+    Incluye salvaguarda anti-bloqueo propio para impedir que el administrador bloquee su propia ubicación actual.
+    """
+    from apps.core.middleware import _extraer_ip_segura
+    from apps.core.services.geoip_service import (
+        NOMBRES_PAISES,
+        es_ip_privada_o_local,
+        ip_en_lista_blanca,
+        obtener_nombre_pais,
+        obtener_pais_ip,
+    )
+    from apps.core.services.security_jail_service import (
+        invalidar_cache_seguridad,
+        obtener_o_crear_configuracion_seguridad,
+    )
+
+    conf = obtener_o_crear_configuracion_seguridad()
+    client_ip = _extraer_ip_segura(request) or ''
+    cf_country = request.META.get('HTTP_CF_IPCOUNTRY', '')
+    pais_actual = obtener_pais_ip(client_ip, fallback_cf_country=cf_country)
+
+    if request.method in ('PATCH', 'PUT'):
+        serializer = ConfiguracionSeguridadSerializer(
+            conf,
+            data=request.data,
+            partial=(request.method == 'PATCH'),
+        )
+        serializer.is_valid(raise_exception=True)
+
+        nuevo_geoip = serializer.validated_data.get('geoip_activo', conf.geoip_activo)
+        nuevos_paises = serializer.validated_data.get('paises_permitidos', conf.paises_permitidos)
+        nueva_lista_blanca = serializer.validated_data.get('ips_lista_blanca', conf.ips_lista_blanca)
+
+        # Salvaguarda anti-bloqueo propio si el administrador opera desde una IP pública global
+        if (
+            nuevo_geoip
+            and client_ip
+            and not es_ip_privada_o_local(client_ip)
+            and not ip_en_lista_blanca(client_ip, nueva_lista_blanca)
+            and pais_actual not in set(nuevos_paises or [])
+        ):
+            return Response(
+                {
+                    'error': (
+                        f'Protección anti-bloqueo propio: su conexión actual proviene de '
+                        f'{obtener_nombre_pais(pais_actual)} ({pais_actual}, IP {client_ip}). '
+                        f'Mantenga {pais_actual} dentro de los países habilitados o agregue su IP a la Lista Blanca.'
+                    )
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        serializer.save()
+        invalidar_cache_seguridad()
+    else:
+        serializer = ConfiguracionSeguridadSerializer(conf)
+
+    catalogo_paises = [
+        {'code': code, 'name': name}
+        for code, name in NOMBRES_PAISES.items()
+        if len(code) == 2 and code != 'ZZ'
+    ]
+
+    data = dict(serializer.data)
+    data['sesion_actual'] = {
+        'ip_address': client_ip or '127.0.0.1',
+        'pais': pais_actual,
+        'pais_nombre': obtener_nombre_pais(pais_actual),
+        'es_local': es_ip_privada_o_local(client_ip),
+    }
+    data['catalogo_paises'] = catalogo_paises
+    data['overrides_entorno'] = {
+        'geoip_forzado_off': os.getenv('GEOIP_ENABLED', '').strip().lower() in ('false', '0', 'no', 'off'),
+        'fail2ban_forzado_off': os.getenv('FAIL2BAN_ENABLED', '').strip().lower() in ('false', '0', 'no', 'off'),
+    }
+    return Response(data)
+
+
+class BloqueoSeguridadViewSet(viewsets.ReadOnlyModelViewSet):
+    """
+    Listado de IPs y cuentas bloqueadas por Fail2Ban / Honeypot con acciones en un clic para
+    desbloquear un registro individual, desbloquear todos los activos o bloquear una IP manualmente.
+    """
+    queryset = BloqueoSeguridad.objects.select_related('desbloqueado_por').order_by('-activo', '-creado_en')
+    serializer_class = BloqueoSeguridadSerializer
+    permission_classes = [EsRRHH]
+
+    def get_queryset(self):
+        now = timezone.now()
+        # Sincronizar estado de bloqueos expirados antes de listar
+        BloqueoSeguridad.objects.filter(activo=True, expira_en__lte=now).update(activo=False)
+
+        qs = super().get_queryset()
+        estado = (self.request.query_params.get('estado') or 'activos').strip().lower()
+        tipo = (self.request.query_params.get('tipo') or '').strip().upper()
+        busqueda = (self.request.query_params.get('search') or '').strip()
+
+        if estado == 'activos':
+            qs = qs.filter(activo=True, expira_en__gt=now)
+        elif estado == 'historial':
+            qs = qs.filter(activo=False)
+
+        if tipo:
+            qs = qs.filter(tipo=tipo)
+
+        if busqueda:
+            qs = qs.filter(
+                Q(ip_address__icontains=busqueda)
+                | Q(identificador__icontains=busqueda)
+                | Q(motivo__icontains=busqueda)
+                | Q(pais__icontains=busqueda)
+            )
+        return qs
+
+    def list(self, request, *args, **kwargs):
+        now = timezone.now()
+        response = super().list(request, *args, **kwargs)
+        activos_qs = BloqueoSeguridad.objects.filter(activo=True, expira_en__gt=now)
+        hace_24h = now - timedelta(hours=24)
+        geoip_24h = AuditLog.objects.filter(
+            tabla='seguridad_perimetral',
+            campo='bloqueo_geoip',
+            fecha__gte=hace_24h,
+        ).count()
+
+        resumen = {
+            'activos_total': activos_qs.count(),
+            'activos_cuenta_ip': activos_qs.filter(tipo='CUENTA_IP').count(),
+            'activos_ip_global': activos_qs.filter(tipo__in=('IP_GLOBAL', 'MANUAL')).count(),
+            'activos_honeypot': activos_qs.filter(tipo='HONEYPOT').count(),
+            'eventos_geoip_24h': geoip_24h,
+        }
+        if isinstance(response.data, dict):
+            response.data['resumen'] = resumen
+        return response
+
+    @action(detail=True, methods=['post'], url_path='desbloquear')
+    def desbloquear(self, request, pk=None):
+        from apps.core.services.security_jail_service import desbloquear_registro
+        bloqueo = BloqueoSeguridad.objects.filter(pk=pk).first()
+        if not bloqueo:
+            return Response({'error': 'Registro de bloqueo no encontrado.'}, status=status.HTTP_404_NOT_FOUND)
+        personal = getattr(request.user, 'personal', None)
+        desbloquear_registro(bloqueo, personal=personal)
+        return Response({
+            'ok': True,
+            'mensaje': (
+                f'Se desbloqueó exitosamente a {bloqueo.ip_address}'
+                + (f' ({bloqueo.identificador})' if bloqueo.identificador else '')
+                + '.'
+            ),
+            'bloqueo': BloqueoSeguridadSerializer(bloqueo).data,
+        })
+
+    @action(detail=False, methods=['post'], url_path='desbloquear-todos')
+    def desbloquear_todos(self, request):
+        from apps.core.services.security_jail_service import desbloquear_todos_activos
+        personal = getattr(request.user, 'personal', None)
+        total = desbloquear_todos_activos(personal=personal)
+        return Response({
+            'ok': True,
+            'desbloqueados': total,
+            'mensaje': f'Se liberaron {total} bloqueo(s) activo(s).',
+        })
+
+    @action(detail=False, methods=['post'], url_path='bloquear-manual')
+    def bloquear_manual(self, request):
+        import ipaddress
+        from apps.core.middleware import _extraer_ip_segura
+        from apps.core.services.geoip_service import obtener_pais_ip
+        from apps.core.services.security_jail_service import (
+            _registrar_audit_seguridad,
+            invalidar_cache_seguridad,
+        )
+
+        ip_raw = (request.data.get('ip_address') or '').strip()
+        ident_raw = (request.data.get('identificador') or '').strip().lower()[:150]
+        motivo_raw = (request.data.get('motivo') or 'Bloqueo manual aplicado por administración').strip()[:255]
+        try:
+            minutos = max(1, int(request.data.get('minutos') or 60))
+        except (TypeError, ValueError):
+            minutos = 60
+
+        try:
+            ip_validada = str(ipaddress.ip_address(ip_raw))
+        except ValueError:
+            return Response(
+                {'error': 'Ingrese una dirección IPv4 o IPv6 válida.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        mi_ip = _extraer_ip_segura(request) or ''
+        if not ident_raw and mi_ip and ip_validada == mi_ip:
+            return Response(
+                {'error': 'Protección anti-bloqueo propio: no puede bloquear globalmente su propia dirección IP actual.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        pais = obtener_pais_ip(ip_validada)
+        expira = timezone.now() + timedelta(minutes=minutos)
+        bloqueo = BloqueoSeguridad.objects.create(
+            tipo='MANUAL',
+            ip_address=ip_validada,
+            identificador=ident_raw,
+            pais=pais,
+            motivo=motivo_raw,
+            intentos=1,
+            activo=True,
+            expira_en=expira,
+        )
+        invalidar_cache_seguridad()
+        personal = getattr(request.user, 'personal', None)
+        _registrar_audit_seguridad(
+            campo='bloqueo_manual',
+            valor_nuevo=f"Bloqueo manual sobre {ip_validada}" + (f" ({ident_raw})" if ident_raw else "") + f" por {minutos} min",
+            ip_str=ip_validada,
+            personal=personal,
+            registro_uuid=bloqueo.id,
+        )
+        return Response(BloqueoSeguridadSerializer(bloqueo).data, status=status.HTTP_201_CREATED)
+
 

@@ -5,7 +5,7 @@ from apps.core.models import AuditLog
 from apps.core.middleware import get_current_user, get_current_ip
 
 APPS_AUDITADAS = {'empresas', 'proyectos', 'tareas', 'reuniones', 'financiacion', 'personal'}
-MODELOS_CORE_AUDITADOS = {'ConfiguracionEmail', 'ConfiguracionIA'}
+MODELOS_CORE_AUDITADOS = {'ConfiguracionEmail', 'ConfiguracionIA', 'ConfiguracionSeguridad'}
 CAMPOS_SENSIBLES = {'password', 'password_cifrado', 'api_key_cifrada', 'token', 'token_confirmacion'}
 
 

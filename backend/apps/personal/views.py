@@ -61,6 +61,33 @@ class LoginView(APIView):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
+        from apps.core.middleware import _extraer_ip_segura
+        from apps.core.services.security_jail_service import (
+            limpiar_fallos_autenticacion,
+            registrar_fallo_autenticacion,
+            verificar_bloqueo_login,
+        )
+
+        client_ip = _extraer_ip_segura(request) or ''
+        cf_country = request.META.get('HTTP_CF_IPCOUNTRY', '')
+
+        # Verificar bloqueo Fail2Ban activo ANTES de ejecutar hashing PBKDF2 costoso
+        bloqueo_activo = verificar_bloqueo_login(client_ip, identificador)
+        if bloqueo_activo:
+            minutos_rest = max(1, int((bloqueo_activo['expira_en'] - timezone.now()).total_seconds() // 60) + 1)
+            return Response(
+                {
+                    'error': (
+                        f'Acceso bloqueado temporalmente por seguridad tras múltiples intentos fallidos '
+                        f'({minutos_rest} min restantes). Un administrador o RRHH puede desbloquearlo en un clic '
+                        f'desde Auditoría > Seguridad Perimetral.'
+                    ),
+                    'code': 'fail2ban_locked',
+                    'expira_en': bloqueo_activo['expira_en'].isoformat(),
+                },
+                status=status.HTTP_429_TOO_MANY_REQUESTS
+            )
+
         # Auto-inicialización segura: si la instancia acaba de crearse con BD vacía (0 usuarios),
         # crea las 6 cuentas iniciales de forma no destructiva antes de validar el login.
         if not User.objects.exists():
@@ -94,10 +121,30 @@ class LoginView(APIView):
                     campo='intento_login_fallido',
                     valor_nuevo=identificador[:100],
                     usuario_id=target_personal,
-                    ip_address=get_current_ip(),
+                    ip_address=get_current_ip() or client_ip or None,
                 )
             except Exception:
                 pass
+
+            bloqueo_nuevo = registrar_fallo_autenticacion(
+                client_ip,
+                identificador,
+                motivo='Intentos fallidos de inicio de sesión',
+                cf_country=cf_country,
+            )
+            if bloqueo_nuevo:
+                minutos_rest = max(1, int((bloqueo_nuevo.expira_en - timezone.now()).total_seconds() // 60) + 1)
+                return Response(
+                    {
+                        'error': (
+                            f'Se superó el límite de intentos fallidos y se activó un bloqueo preventivo '
+                            f'por {minutos_rest} minutos. Un administrador de RRHH puede liberarlo desde Auditoría > Seguridad.'
+                        ),
+                        'code': 'fail2ban_locked',
+                        'expira_en': bloqueo_nuevo.expira_en.isoformat(),
+                    },
+                    status=status.HTTP_429_TOO_MANY_REQUESTS
+                )
 
             pwd_clean = password.strip()
             if user and pwd_clean and (
@@ -143,6 +190,11 @@ class LoginView(APIView):
                 {'error': 'La cuenta se encuentra a la espera de aprobación por Recursos Humanos o ha sido desactivada.'},
                 status=status.HTTP_401_UNAUTHORIZED
             )
+
+        # Limpiar contadores de fallos previos tras autenticación exitosa
+        limpiar_fallos_autenticacion(client_ip, identificador)
+        if user.username.lower() != identificador.lower():
+            limpiar_fallos_autenticacion(client_ip, user.username)
 
         # Generar tokens JWT
         refresh = RefreshToken.for_user(user)

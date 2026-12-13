@@ -198,3 +198,118 @@ class ConfiguracionIA(models.Model):
         super().save(*args, **kwargs)
 
 
+def default_paises_cono_sur():
+    return ['AR', 'UY', 'CL', 'PY', 'BO']
+
+
+class ConfiguracionSeguridad(models.Model):
+    """
+    Configuración global persistente para el filtro perimetral GeoIP (Cono Sur por defecto)
+    y el motor de prevención de intrusiones tipo Fail2Ban de 2 niveles.
+    """
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    geoip_activo = models.BooleanField(
+        default=True,
+        help_text="Restringe el acceso únicamente a los países habilitados (eximiendo /api/health/ y redes locales)."
+    )
+    paises_permitidos = models.JSONField(
+        default=default_paises_cono_sur,
+        help_text="Lista de códigos ISO-3166-1 alpha-2 permitidos (ej. ['AR', 'UY', 'CL', 'PY', 'BO'])."
+    )
+    ips_lista_blanca = models.TextField(
+        blank=True,
+        default='',
+        help_text="IPs o rangos CIDR separados por coma o salto de línea exentos de GeoIP y Fail2Ban."
+    )
+    fail2ban_activo = models.BooleanField(
+        default=True,
+        help_text="Habilita el bloqueo automático progresivo ante intentos fallidos o escaneo de rutas trampa."
+    )
+    ventana_observacion_minutos = models.PositiveIntegerField(
+        default=10,
+        help_text="Ventana de tiempo en minutos para contabilizar intentos fallidos."
+    )
+    max_intentos_cuenta = models.PositiveIntegerField(
+        default=8,
+        help_text="Nivel 1: Máximo de fallos para un mismo par (IP + Usuario) antes de bloquear esa dupla."
+    )
+    minutos_bloqueo_cuenta = models.PositiveIntegerField(
+        default=15,
+        help_text="Duración en minutos del bloqueo Nivel 1 (IP + Usuario)."
+    )
+    max_intentos_ip_global = models.PositiveIntegerField(
+        default=20,
+        help_text="Nivel 2: Máximo de fallos acumulados desde una misma IP en múltiples cuentas antes del baneo total de IP."
+    )
+    minutos_bloqueo_ip = models.PositiveIntegerField(
+        default=60,
+        help_text="Duración en minutos del bloqueo Nivel 2 (IP Global)."
+    )
+    honeypot_activo = models.BooleanField(
+        default=True,
+        help_text="Bloquea inmediatamente por 24 h a las IPs que escaneen rutas trampa (/.env, /wp-login.php, etc.)."
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = 'Configuración de Seguridad Perimetral'
+        verbose_name_plural = 'Configuraciones de Seguridad Perimetral'
+
+    def __str__(self):
+        estado_geo = 'ON' if self.geoip_activo else 'OFF'
+        estado_f2b = 'ON' if self.fail2ban_activo else 'OFF'
+        return f"Seguridad Perimetral (GeoIP: {estado_geo} | Fail2Ban: {estado_f2b})"
+
+
+class BloqueoSeguridad(models.Model):
+    """
+    Registro persistente de celdas de bloqueo (Jails) activas e históricas del motor Fail2Ban.
+    Permite visualizar IPs y cuentas bloqueadas y desbloquearlas con un clic desde el panel administrativo.
+    """
+    TIPOS_BLOQUEO = (
+        ('CUENTA_IP', 'Cuenta + IP (Nivel 1)'),
+        ('IP_GLOBAL', 'IP Global (Nivel 2)'),
+        ('HONEYPOT', 'Ruta Trampa / Escáner (Honeypot)'),
+        ('MANUAL', 'Bloqueo Manual Administrativo'),
+    )
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    tipo = models.CharField(max_length=20, choices=TIPOS_BLOQUEO, db_index=True)
+    ip_address = models.GenericIPAddressField(db_index=True)
+    identificador = models.CharField(
+        max_length=150,
+        blank=True,
+        default='',
+        db_index=True,
+        help_text="Usuario o email afectado en bloqueos de Nivel 1 (vacío si el bloqueo aplica a toda la IP)."
+    )
+    pais = models.CharField(max_length=8, blank=True, default='ZZ')
+    motivo = models.CharField(max_length=255)
+    intentos = models.PositiveIntegerField(default=1)
+    activo = models.BooleanField(default=True, db_index=True)
+    creado_en = models.DateTimeField(auto_now_add=True, db_index=True)
+    expira_en = models.DateTimeField(db_index=True)
+    desbloqueado_en = models.DateTimeField(null=True, blank=True)
+    desbloqueado_por = models.ForeignKey(
+        'personal.Personal',
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='desbloqueos_seguridad'
+    )
+
+    class Meta:
+        verbose_name = 'Bloqueo de Seguridad (Fail2Ban)'
+        verbose_name_plural = 'Bloqueos de Seguridad (Fail2Ban)'
+        ordering = ['-activo', '-creado_en']
+        indexes = [
+            models.Index(fields=['activo', 'expira_en']),
+            models.Index(fields=['ip_address', 'activo']),
+        ]
+
+    def __str__(self):
+        target = f"{self.ip_address} ({self.identificador})" if self.identificador else self.ip_address
+        return f"[{self.tipo}] {target} - {'ACTIVO' if self.activo else 'INACTIVO'}"
+
+
+

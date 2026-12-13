@@ -1025,4 +1025,180 @@ class LoginResilienceAndBootstrapTests(TestCase):
         self.assertIn('versión anterior', res_old.data['error'])
 
 
+# ==============================================================================
+# CAMINO CRÍTICO 9: SEGURIDAD PERIMETRAL (GEOIP CONO SUR + FAIL2BAN 2 NIVELES)
+# ==============================================================================
+class PerimeterSecurityGeoIPAndFail2BanTests(TestCase):
+    def setUp(self):
+        from django.core.management import call_command
+        from apps.core.services.security_jail_service import invalidar_cache_seguridad
+
+        cache.clear()
+        invalidar_cache_seguridad()
+        self.client = APIClient()
+        call_command('ensure_initial_users', verbosity=0)
+        self.user_rrhh = User.objects.get(username='rrhh')
+        self.user_empleado = User.objects.get(username='pedro.dev')
+
+    def tearDown(self):
+        from apps.core.services.security_jail_service import invalidar_cache_seguridad
+        cache.clear()
+        invalidar_cache_seguridad()
+
+    def test_geoip_cono_sur_activo_por_defecto_exime_health_y_es_configurable(self):
+        """GeoIP permite AR, UY, CL, PY, BO por defecto, bloquea otros países, exime /api/health/ y permite edición dinámica."""
+        ips_cono_sur = {
+            'AR': '181.89.138.77',
+            'UY': '179.27.0.1',
+            'CL': '190.160.0.1',
+            'PY': '181.120.0.1',
+            'BO': '12.144.82.1',
+        }
+        for code, ip in ips_cono_sur.items():
+            res = self.client.post(
+                '/api/auth/login/',
+                {'identificador': 'rrhh', 'password': 'rrhh1234'},
+                HTTP_X_FORWARDED_FOR=ip,
+            )
+            self.assertEqual(res.status_code, 200, f"País del Cono Sur {code} ({ip}) debió permitirse")
+
+        # Países fuera del Cono Sur (US, BR, DE) se bloquean con 403
+        for code, ip in [('US', '8.8.8.8'), ('BR', '200.160.2.3'), ('DE', '1.178.10.1')]:
+            res_ext = self.client.get('/api/proyectos/', HTTP_X_FORWARDED_FOR=ip)
+            self.assertEqual(res_ext.status_code, 403)
+            self.assertEqual(res_ext.json()['code'], 'geoip_blocked')
+            self.assertEqual(res_ext.json()['country'], code)
+
+        # /api/health/ desde US (monitores internos de Render) SIEMPRE debe responder 200 {'status': 'ok'}
+        res_health_us = self.client.get('/api/health/', HTTP_X_FORWARDED_FOR='8.8.8.8')
+        self.assertEqual(res_health_us.status_code, 200)
+        self.assertEqual(res_health_us.json(), {'status': 'ok'})
+
+        # Salvaguarda anti-bloqueo propio: RRHH conectado desde AR no puede quitar AR sin ponerse en lista blanca
+        self.client.force_authenticate(user=self.user_rrhh)
+        res_self_lock = self.client.patch(
+            '/api/seguridad/configuracion/',
+            {'paises_permitidos': ['UY', 'CL']},
+            format='json',
+            HTTP_X_FORWARDED_FOR='181.89.138.77',
+        )
+        self.assertEqual(res_self_lock.status_code, 400)
+
+        # Configurar dinámicamente: agregar Brasil (BR) y poner 8.8.8.8 en lista blanca
+        res_cfg = self.client.patch(
+            '/api/seguridad/configuracion/',
+            {
+                'paises_permitidos': ['AR', 'UY', 'CL', 'PY', 'BO', 'BR'],
+                'ips_lista_blanca': '8.8.8.8',
+            },
+            format='json',
+            HTTP_X_FORWARDED_FOR='181.89.138.77',
+        )
+        self.assertEqual(res_cfg.status_code, 200)
+
+        # Ahora BR y la IP 8.8.8.8 pasan el filtro perimetral (llegan a autenticación 200/401 en vez de 403 GeoIP)
+        self.client.force_authenticate(user=None)
+        res_br_ok = self.client.post(
+            '/api/auth/login/',
+            {'identificador': 'rrhh', 'password': 'rrhh1234'},
+            HTTP_X_FORWARDED_FOR='200.160.2.3',
+        )
+        self.assertEqual(res_br_ok.status_code, 200)
+
+        res_us_wl = self.client.post(
+            '/api/auth/login/',
+            {'identificador': 'rrhh', 'password': 'rrhh1234'},
+            HTTP_X_FORWARDED_FOR='8.8.8.8',
+        )
+        self.assertEqual(res_us_wl.status_code, 200)
+
+    def test_fail2ban_dos_niveles_protege_ip_compartida_honeypot_y_desbloqueo_un_clic(self):
+        """Nivel 1 aísla (IP + cuenta) sin bloquear compañeros de oficina, Honeypot banea IP y RRHH desbloquea en 1 clic."""
+        # EMPLEADO no tiene acceso al panel de seguridad perimetral
+        self.client.force_authenticate(user=self.user_empleado)
+        self.assertEqual(self.client.get('/api/seguridad/configuracion/').status_code, 403)
+        self.assertEqual(self.client.get('/api/seguridad/bloqueos/').status_code, 403)
+
+        # RRHH ajusta umbral Nivel 1 a 3 intentos para testear rápido
+        self.client.force_authenticate(user=self.user_rrhh)
+        res_patch = self.client.patch(
+            '/api/seguridad/configuracion/',
+            {'max_intentos_cuenta': 3, 'max_intentos_ip_global': 10},
+            format='json',
+        )
+        self.assertEqual(res_patch.status_code, 200)
+        self.client.force_authenticate(user=None)
+
+        ip_oficina_ar = '181.89.138.77'
+        # 2 fallos devuelven 401; al 3.º se activa la celda Nivel 1 (429 fail2ban_locked)
+        for idx in range(3):
+            r = self.client.post(
+                '/api/auth/login/',
+                {'identificador': 'pedro.dev', 'password': 'ClaveErronea'},
+                HTTP_X_FORWARDED_FOR=ip_oficina_ar,
+            )
+            if idx < 2:
+                self.assertEqual(r.status_code, 401)
+            else:
+                self.assertEqual(r.status_code, 429)
+                self.assertEqual(r.data['code'], 'fail2ban_locked')
+
+        # Incluso con la clave real, pedro.dev sigue bloqueado temporalmente desde esa IP
+        r_blocked = self.client.post(
+            '/api/auth/login/',
+            {'identificador': 'pedro.dev', 'password': 'pedro1234'},
+            HTTP_X_FORWARDED_FOR=ip_oficina_ar,
+        )
+        self.assertEqual(r_blocked.status_code, 429)
+
+        # Compañera en la MISMA IP de oficina (lucia.dev) NO sufre bloqueo y entra con 200 OK
+        r_coworker = self.client.post(
+            '/api/auth/login/',
+            {'identificador': 'lucia.dev', 'password': 'lucia1234'},
+            HTTP_X_FORWARDED_FOR=ip_oficina_ar,
+        )
+        self.assertEqual(r_coworker.status_code, 200)
+
+        # RRHH consulta los bloqueos activos y desbloquea a pedro.dev con 1 clic
+        self.client.force_authenticate(user=self.user_rrhh)
+        res_list = self.client.get('/api/seguridad/bloqueos/?estado=activos')
+        self.assertEqual(res_list.status_code, 200)
+        self.assertEqual(res_list.data['resumen']['activos_total'], 1)
+        bloqueo_id = res_list.data['results'][0]['id']
+
+        res_unblock = self.client.post(f'/api/seguridad/bloqueos/{bloqueo_id}/desbloquear/')
+        self.assertEqual(res_unblock.status_code, 200)
+
+        # pedro.dev puede iniciar sesión de inmediato tras el desbloqueo en 1 clic
+        self.client.force_authenticate(user=None)
+        r_restored = self.client.post(
+            '/api/auth/login/',
+            {'identificador': 'pedro.dev', 'password': 'pedro1234'},
+            HTTP_X_FORWARDED_FOR=ip_oficina_ar,
+        )
+        self.assertEqual(r_restored.status_code, 200)
+
+        # Escaneo de ruta trampa Honeypot (/.env) desde otra IP del Cono Sur (UY) -> baneo global inmediato 403
+        ip_scanner_uy = '179.27.0.1'
+        r_trap = self.client.get('/.env', HTTP_X_FORWARDED_FOR=ip_scanner_uy)
+        self.assertEqual(r_trap.status_code, 403)
+        self.assertEqual(r_trap.json()['code'], 'honeypot_banned')
+
+        # Queda baneada globalmente en cualquier ruta
+        r_after_trap = self.client.post(
+            '/api/auth/login/',
+            {'identificador': 'rrhh', 'password': 'rrhh1234'},
+            HTTP_X_FORWARDED_FOR=ip_scanner_uy,
+        )
+        self.assertEqual(r_after_trap.status_code, 403)
+        self.assertEqual(r_after_trap.json()['code'], 'ip_banned')
+
+        # Desbloqueo masivo en 1 clic libera también la IP del Honeypot
+        self.client.force_authenticate(user=self.user_rrhh)
+        res_unblock_all = self.client.post('/api/seguridad/bloqueos/desbloquear-todos/')
+        self.assertEqual(res_unblock_all.status_code, 200)
+        self.assertEqual(res_unblock_all.data['desbloqueados'], 1)
+
+
+
 

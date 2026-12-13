@@ -1,5 +1,14 @@
 from rest_framework import serializers
-from .models import Adjunto, AuditLog, Recordatorio, ConfiguracionEmail, ConfiguracionIA
+from django.utils import timezone
+from .models import (
+    Adjunto,
+    AuditLog,
+    BloqueoSeguridad,
+    ConfiguracionEmail,
+    ConfiguracionIA,
+    ConfiguracionSeguridad,
+    Recordatorio,
+)
 
 MAX_ADJUNTO_SIZE = 5 * 1024 * 1024  # 5 MB
 EXTENSIONES_PROHIBIDAS = {'.exe', '.bat', '.cmd', '.sh', '.php', '.py', '.js', '.vbs', '.msi', '.com', '.scr', '.pif'}
@@ -228,5 +237,123 @@ class ProbarIASerializer(serializers.Serializer):
     api_key = serializers.CharField(required=False, allow_blank=True)
     modelo = serializers.CharField(required=False, allow_blank=True)
     id = serializers.UUIDField(required=False, allow_null=True)
+
+
+class ConfiguracionSeguridadSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ConfiguracionSeguridad
+        fields = [
+            'id',
+            'geoip_activo',
+            'paises_permitidos',
+            'ips_lista_blanca',
+            'fail2ban_activo',
+            'ventana_observacion_minutos',
+            'max_intentos_cuenta',
+            'minutos_bloqueo_cuenta',
+            'max_intentos_ip_global',
+            'minutos_bloqueo_ip',
+            'honeypot_activo',
+            'updated_at',
+        ]
+        read_only_fields = ['id', 'updated_at']
+
+    def validate_paises_permitidos(self, value):
+        from apps.core.services.geoip_service import parsear_codigos_pais
+        codigos = parsear_codigos_pais(value)
+        if not codigos:
+            raise serializers.ValidationError('Debe especificar al menos un código de país ISO de 2 letras (ej. AR).')
+        return codigos
+
+    def validate_ips_lista_blanca(self, value):
+        import ipaddress
+        if not value:
+            return ''
+        tokens = [
+            tok.strip()
+            for linea in str(value).splitlines()
+            for tok in linea.replace(';', ',').split(',')
+            if tok.strip() and not tok.strip().startswith('#')
+        ]
+        for token in tokens:
+            try:
+                if '/' in token:
+                    ipaddress.ip_network(token, strict=False)
+                else:
+                    ipaddress.ip_address(token)
+            except ValueError:
+                raise serializers.ValidationError(
+                    f'"{token}" no es una dirección IP ni una subred CIDR válida (ej. 181.89.138.77 o 200.55.10.0/24).'
+                )
+        return '\n'.join(tokens)
+
+    def validate(self, attrs):
+        max_cuenta = attrs.get('max_intentos_cuenta', getattr(self.instance, 'max_intentos_cuenta', 8))
+        max_ip = attrs.get('max_intentos_ip_global', getattr(self.instance, 'max_intentos_ip_global', 20))
+        ventana = attrs.get('ventana_observacion_minutos', getattr(self.instance, 'ventana_observacion_minutos', 10))
+        min_cuenta = attrs.get('minutos_bloqueo_cuenta', getattr(self.instance, 'minutos_bloqueo_cuenta', 15))
+        min_ip = attrs.get('minutos_bloqueo_ip', getattr(self.instance, 'minutos_bloqueo_ip', 60))
+
+        if max_cuenta < 2:
+            raise serializers.ValidationError({'max_intentos_cuenta': 'El umbral por cuenta debe ser al menos 2 intentos.'})
+        if max_ip < max_cuenta:
+            raise serializers.ValidationError({
+                'max_intentos_ip_global': 'El umbral global por IP debe ser mayor o igual al umbral por cuenta.'
+            })
+        if ventana < 1 or min_cuenta < 1 or min_ip < 1:
+            raise serializers.ValidationError('Las ventanas y tiempos de bloqueo deben ser de al menos 1 minuto.')
+        return attrs
+
+
+class BloqueoSeguridadSerializer(serializers.ModelSerializer):
+    tipo_display = serializers.CharField(source='get_tipo_display', read_only=True)
+    pais_nombre = serializers.SerializerMethodField()
+    esta_vigente = serializers.SerializerMethodField()
+    minutos_restantes = serializers.SerializerMethodField()
+    desbloqueado_por_nombre = serializers.SerializerMethodField()
+
+    class Meta:
+        model = BloqueoSeguridad
+        fields = [
+            'id',
+            'tipo',
+            'tipo_display',
+            'ip_address',
+            'identificador',
+            'pais',
+            'pais_nombre',
+            'motivo',
+            'intentos',
+            'activo',
+            'esta_vigente',
+            'minutos_restantes',
+            'creado_en',
+            'expira_en',
+            'desbloqueado_en',
+            'desbloqueado_por',
+            'desbloqueado_por_nombre',
+        ]
+        read_only_fields = fields
+
+    def get_pais_nombre(self, obj) -> str:
+        from apps.core.services.geoip_service import obtener_nombre_pais
+        return obtener_nombre_pais(obj.pais)
+
+    def get_esta_vigente(self, obj) -> bool:
+        return bool(obj.activo and obj.expira_en > timezone.now())
+
+    def get_minutos_restantes(self, obj) -> int:
+        if not obj.activo:
+            return 0
+        diff = (obj.expira_en - timezone.now()).total_seconds()
+        if diff <= 0:
+            return 0
+        return max(1, int(diff // 60) + (1 if diff % 60 > 0 else 0))
+
+    def get_desbloqueado_por_nombre(self, obj):
+        if obj.desbloqueado_por:
+            return f"{obj.desbloqueado_por.nombre} {obj.desbloqueado_por.apellido}".strip()
+        return None
+
 
 

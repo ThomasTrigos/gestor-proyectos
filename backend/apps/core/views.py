@@ -660,16 +660,18 @@ class ConfiguracionEmailViewSet(viewsets.ModelViewSet):
         except Exception as exc:
             err_txt = str(exc)
             lower = err_txt.lower()
-            if 'timed out' in lower or 'unreachable' in lower or 'connection refused' in lower:
+            if 'authorised_ips' in lower or 'unrecognised ip' in lower or 'desactiva la restricción de ips' in lower:
+                msg = err_txt
+            elif 'timed out' in lower or 'unreachable' in lower or 'connection refused' in lower:
                 msg = (
                     f'El servidor de correo ({config_a_probar.host}:{config_a_probar.port}) no respondió o está bloqueado por red '
                     '(el plan gratuito de Render suele bloquear puertos SMTP 587/465). '
                     'Cambia el proveedor a "Brevo API HTTP v3 (Puerto 443)" o "Resend API HTTP".'
                 )
             elif 'authentication' in lower or '535' in lower or '401' in lower:
-                msg = 'Credenciales o API Key rechazadas por el proveedor de correo. Verifica tu clave y el correo remitente autorizado.'
+                msg = f'Credenciales, remitente o API Key rechazados por el proveedor: {err_txt[:220]}'
             else:
-                msg = f'No se pudo enviar el correo: {err_txt[:220]}'
+                msg = f'No se pudo enviar el correo: {err_txt[:240]}'
             return Response({'ok': False, 'error': msg}, status=400)
 
 

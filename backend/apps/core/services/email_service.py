@@ -231,7 +231,15 @@ def _enviar_por_http_api(config, remitente: str, destinatarios: list[str], asunt
             body_err = http_err.read().decode('utf-8', errors='ignore')
         except Exception:
             pass
-        raise RuntimeError(f"HTTP {http_err.code} desde {config.proveedor}: {body_err[:220]}") from http_err
+        if 'unrecognised ip' in body_err.lower() or 'authorised_ips' in body_err.lower():
+            import re
+            ip_match = re.search(r'\b(?:\d{1,3}\.){3}\d{1,3}\b', body_err)
+            ip_txt = f" ({ip_match.group(0)})" if ip_match else ""
+            raise RuntimeError(
+                f"Brevo bloqueó el envío porque tiene activa la protección de 'Authorised IPs' y la IP de este servidor{ip_txt} no figura autorizada. "
+                "Entra a https://app.brevo.com/security/authorised_ips y desactiva la restricción de IPs (recomendado en Render, ya que sus IPs son dinámicas)."
+            ) from http_err
+        raise RuntimeError(f"HTTP {http_err.code} desde {config.proveedor}: {body_err[:240]}") from http_err
 
 
 def _enviar_correo_unificado(

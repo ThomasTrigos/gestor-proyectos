@@ -320,7 +320,8 @@ export const EmailConfigPage: React.FC<EmailConfigPageProps> = ({ embedded = fal
         <ol className="text-xs text-gray-700 space-y-1.5 list-decimal list-inside bg-white/80 p-3 rounded-lg border border-blue-100">
           <li>En tu panel de Brevo, ve a <strong>SMTP & API</strong> ➔ pestaña <strong>API Keys</strong> (NO la pestaña SMTP).</li>
           <li>Haz clic en <strong>Generate a new API key</strong> (la clave válida comienza con <code className="bg-indigo-50 text-indigo-700 px-1 rounded font-semibold">xkeysib-...</code>).</li>
-          <li>Pega esa clave abajo, verifica que el <strong>Remitente Visible</strong> coincida con tu email autorizado en Brevo y pulsa <strong>Guardar Configuración</strong>.</li>
+          <li><strong>Muy importante (Render / Cloud):</strong> entra a <a href="https://app.brevo.com/security/authorised_ips" target="_blank" rel="noreferrer" className="text-blue-600 underline font-semibold">Seguridad &rarr; Authorised IPs</a> en Brevo y <strong>desactiva el bloqueo por IP</strong> para que los servidores de Render puedan conectar libremente.</li>
+          <li>Pega esa clave abajo, verifica el <strong>Remitente Visible</strong> y pulsa <strong>Guardar Configuración</strong>.</li>
         </ol>
       </div>
 

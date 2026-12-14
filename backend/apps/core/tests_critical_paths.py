@@ -1315,6 +1315,28 @@ class OnboardingEmpresaYCorreoTests(BaseCriticalPathTestCase):
             self.assertTrue(res_test.data['ok'])
             self.assertTrue(mock_url.called)
 
+        # 2b. Si Brevo bloquea por Authorised IPs (HTTP 401 unrecognised IP), exponer mensaje accionable
+        import io
+        import urllib.error
+        err_body = io.BytesIO(
+            b'{"message":"We have detected you are using an unrecognised IP address 186.125.141.72. '
+            b'https://app.brevo.com/security/authorised_ips","code":"unauthorized"}'
+        )
+        http_401 = urllib.error.HTTPError(
+            url='https://api.brevo.com/v3/smtp/email',
+            code=401,
+            msg='Unauthorized',
+            hdrs={},
+            fp=err_body,
+        )
+        with patch('apps.core.services.email_service.urllib.request.urlopen', side_effect=http_401):
+            res_ip = self.client.post('/api/configuracion-email/probar/', {
+                'email_destino': 'destino.real@gmail.com',
+            }, format='json')
+            self.assertEqual(res_ip.status_code, 400)
+            self.assertIn('authorised_ips', res_ip.data['error'])
+            self.assertIn('186.125.141.72', res_ip.data['error'])
+
         # 3. Invitación devuelve url_activacion y estado real del envío
         with patch('apps.core.services.email_service.urllib.request.urlopen', return_value=mock_resp):
             res_inv = self.client.post('/api/invitaciones/', {

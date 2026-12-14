@@ -638,6 +638,17 @@ class ConfiguracionEmailViewSet(viewsets.ModelViewSet):
                 )
             }, status=400)
 
+        clave_efectiva = (config_a_probar.get_password() or '').strip()
+        if config_a_probar.proveedor == 'BREVO_API' and clave_efectiva.startswith('xsmtpsib-'):
+            return Response({
+                'ok': False,
+                'error': (
+                    "La clave guardada/ingresada comienza con 'xsmtpsib-' (clave de servidor SMTP), pero 'Brevo API HTTP v3 (Puerto 443)' "
+                    "requiere una clave de la pestaña 'API Keys' de Brevo que comienza con 'xkeysib-'. "
+                    "Genera una 'API Key' en app.brevo.com/settings/keys/api, pégala aquí y pulsa Guardar Configuración."
+                )
+            }, status=400)
+
         try:
             enviar_email_prueba(destinatario=email_destino, config=config_a_probar)
             return Response({

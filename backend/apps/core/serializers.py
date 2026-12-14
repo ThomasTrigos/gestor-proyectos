@@ -185,6 +185,21 @@ class ConfiguracionEmailSerializer(serializers.ModelSerializer):
             attrs['use_ssl'] = False
             attrs['usuario'] = attrs.get('usuario', getattr(self.instance, 'usuario', '')) or 'resend'
 
+        pwd_ingresada = (attrs.get('password') or '').strip()
+        if proveedor == 'BREVO_API' and pwd_ingresada.startswith('xsmtpsib-'):
+            raise serializers.ValidationError({
+                'password': (
+                    "Ingresaste una clave SMTP ('xsmtpsib-...'), pero 'Brevo API HTTP v3' exige una API Key v3 ('xkeysib-...'). "
+                    "En Brevo ve a SMTP & API > pestaña 'API Keys' y genera una nueva clave 'xkeysib-...'."
+                )
+            })
+        if proveedor == 'BREVO' and pwd_ingresada.startswith('xkeysib-'):
+            raise serializers.ValidationError({
+                'password': (
+                    "Ingresaste una API Key v3 ('xkeysib-...'). Para usarla sin bloqueos en Render, selecciona el proveedor 'Brevo API HTTP v3 (Puerto 443)'."
+                )
+            })
+
         try:
             host_seguro, puerto_seguro = validar_destino_email_seguro(host, port, proveedor=proveedor)
             attrs['host'] = host_seguro

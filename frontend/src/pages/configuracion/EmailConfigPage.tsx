@@ -11,7 +11,7 @@ const PROVEEDOR_PRESETS: Record<string, { host: string; port: number; use_tls: b
     use_tls: true,
     use_ssl: false,
     isHttpApi: true,
-    help: 'Usa API HTTP v3 por puerto 443 (inmune a bloqueos SMTP de Render Gratis). En Brevo > SMTP & API > pestaña "API Keys", genera una clave API v3 (comienza con xkeysib-...).',
+    help: 'Usa API HTTP v3 por puerto 443 (inmune a bloqueos SMTP de Render Gratis). IMPORTANTE: En Brevo ve a SMTP & API > pestaña "API Keys" (NO la pestaña SMTP) y genera una API Key v3 que comience con "xkeysib-..." (las claves "xsmtpsib-..." son solo para SMTP y aquí serán rechazadas).',
     link: 'https://app.brevo.com/settings/keys/api'
   },
   RESEND: {
@@ -153,6 +153,12 @@ export const EmailConfigPage: React.FC<EmailConfigPageProps> = ({ embedded = fal
     e.preventDefault();
     setMensajeExito(null);
     setMensajeError(null);
+    if (formData.proveedor === 'BREVO_API' && (formData.password || '').trim().startsWith('xsmtpsib-')) {
+      setMensajeError(
+        'Pegaste una clave SMTP ("xsmtpsib-..."), pero "Brevo API HTTP v3" exige una clave de la pestaña "API Keys" que comienza con "xkeysib-...". En Brevo entra a SMTP & API > pestaña API Keys y genera una API Key.'
+      );
+      return;
+    }
     setSaving(true);
 
     try {
@@ -189,6 +195,12 @@ export const EmailConfigPage: React.FC<EmailConfigPageProps> = ({ embedded = fal
     if (!formData.tiene_password && !(formData.password || '').trim()) {
       setMensajeError(
         'Falta ingresar tu API Key o Contraseña de Aplicación antes de probar o guardar (actualmente no hay credenciales guardadas en la base de datos de producción).'
+      );
+      return;
+    }
+    if (formData.proveedor === 'BREVO_API' && (formData.password || '').trim().startsWith('xsmtpsib-')) {
+      setMensajeError(
+        'Pegaste una clave SMTP ("xsmtpsib-..."), pero "Brevo API HTTP v3" exige una clave de la pestaña "API Keys" que comienza con "xkeysib-...". En Brevo, cambia a la pestaña "API Keys" y genera una nueva clave.'
       );
       return;
     }
@@ -294,22 +306,21 @@ export const EmailConfigPage: React.FC<EmailConfigPageProps> = ({ embedded = fal
             </h3>
           </div>
           <a
-            href="https://app.brevo.com/settings/keys/smtp"
+            href="https://app.brevo.com/settings/keys/api"
             target="_blank"
             rel="noreferrer"
             className="inline-flex items-center gap-1 text-xs font-semibold text-blue-700 bg-white border border-blue-200 px-2.5 py-1 rounded-md hover:bg-blue-50 shadow-xs"
           >
-            Abrir Brevo SMTP <ExternalLink className="w-3 h-3" />
+            Abrir Brevo API Keys <ExternalLink className="w-3 h-3" />
           </a>
         </div>
         <p className="text-xs text-gray-600 leading-relaxed">
-          Dado que Google restringió las contraseñas de aplicaciones en muchas cuentas, <strong>Brevo (ex-Sendinblue)</strong> es la alternativa más directa y libre de restricciones:
+          Dado que Render gratuito bloquea los puertos SMTP tradicionales (<code>587</code> / <code>465</code>), usar <strong>Brevo API HTTP v3 (Puerto 443)</strong> garantiza envíos reales sin bloqueos:
         </p>
         <ol className="text-xs text-gray-700 space-y-1.5 list-decimal list-inside bg-white/80 p-3 rounded-lg border border-blue-100">
-          <li>Crea una cuenta gratis en <a href="https://www.brevo.com" target="_blank" rel="noreferrer" className="text-blue-600 underline font-semibold">brevo.com</a> (sin tarjeta de crédito).</li>
-          <li>En tu panel de Brevo, ve a <strong>SMTP & API</strong> ➔ pestaña <strong>SMTP</strong> (o usa el botón de arriba).</li>
-          <li>Copia tu <strong>Login SMTP</strong> y haz clic en <strong>Generar una nueva clave SMTP</strong>.</li>
-          <li>Pega el usuario y la clave abajo, pulsa <strong>Guardar Configuración</strong> y listo.</li>
+          <li>En tu panel de Brevo, ve a <strong>SMTP & API</strong> ➔ pestaña <strong>API Keys</strong> (NO la pestaña SMTP).</li>
+          <li>Haz clic en <strong>Generate a new API key</strong> (la clave válida comienza con <code className="bg-indigo-50 text-indigo-700 px-1 rounded font-semibold">xkeysib-...</code>).</li>
+          <li>Pega esa clave abajo, verifica que el <strong>Remitente Visible</strong> coincida con tu email autorizado en Brevo y pulsa <strong>Guardar Configuración</strong>.</li>
         </ol>
       </div>
 

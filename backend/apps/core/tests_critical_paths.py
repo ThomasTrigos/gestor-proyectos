@@ -1293,6 +1293,16 @@ class OnboardingEmpresaYCorreoTests(BaseCriticalPathTestCase):
         self.assertEqual(res_cfg.data['host'], 'api.brevo.com')
         self.assertEqual(res_cfg.data['port'], 443)
 
+        # 1b. Rechazar con diagnóstico claro si alguien pega una clave SMTP xsmtpsib- en BREVO_API
+        res_bad_prefix = self.client.post('/api/configuracion-email/', {
+            'proveedor': 'BREVO_API',
+            'password': 'xsmtpsib-clave-smtp-incorrecta-para-api',
+            'remitente_default': 'Gestor <remitente@empresa.com>',
+            'activo': True,
+        }, format='json')
+        self.assertEqual(res_bad_prefix.status_code, 400)
+        self.assertIn('xkeysib-', str(res_bad_prefix.data))
+
         # 2. Probar envío HTTP mockeando urllib.request.urlopen -> 200 OK
         mock_resp = MagicMock()
         mock_resp.status = 201

@@ -12,7 +12,7 @@ import { getResults, formatDate } from '../../utils/formatters';
 import { invitacionesApi } from '../../api/invitaciones';
 import { 
   Users, MailPlus, Clock, CheckCircle2, XCircle, RefreshCw, Send, ShieldCheck, 
-  AlertCircle, Check, Trash2 
+  AlertCircle, Check, Trash2, Copy, ExternalLink 
 } from 'lucide-react';
 
 export default function PersonalListPage() {
@@ -26,6 +26,7 @@ export default function PersonalListPage() {
   const [accionLoading, setAccionLoading] = useState<string | null>(null);
   const [mensajeExito, setMensajeExito] = useState<string | null>(null);
   const [mensajeError, setMensajeError] = useState<string | null>(null);
+  const [fallbackEnlaceInvitacion, setFallbackEnlaceInvitacion] = useState<{ url: string; email: string; detalle: string } | null>(null);
 
   const [invitacionForm, setInvitacionForm] = useState({
     nombre: '',
@@ -132,10 +133,21 @@ export default function PersonalListPage() {
     setInvitando(true);
     setMensajeExito(null);
     setMensajeError(null);
+    setFallbackEnlaceInvitacion(null);
 
     try {
-      await invitacionesApi.crear(invitacionForm);
-      setMensajeExito(`¡Invitación enviada formalmente a ${invitacionForm.email}! El enlace tiene una vigencia de 48 horas.`);
+      const emailDestino = invitacionForm.email;
+      const creada = await invitacionesApi.crear(invitacionForm);
+      if (creada.email_enviado === false) {
+        setFallbackEnlaceInvitacion({
+          url: creada.url_activacion || `${window.location.origin}/activar-cuenta?token=${creada.token}`,
+          email: emailDestino,
+          detalle: creada.email_error || 'No hay configuración de correo activa en la base de datos.'
+        });
+        setMensajeError(`Invitación creada para ${emailDestino}, pero no se pudo enviar por correo: ${creada.email_error || 'Falta configurar el servidor de correo'}.`);
+      } else {
+        setMensajeExito(`¡Invitación enviada formalmente a ${emailDestino}! El enlace tiene una vigencia de 48 horas.`);
+      }
       setModalOpen(false);
       setInvitacionForm({
         nombre: '',
@@ -174,10 +186,20 @@ export default function PersonalListPage() {
     setAccionLoading(id);
     setMensajeExito(null);
     setMensajeError(null);
+    setFallbackEnlaceInvitacion(null);
 
     try {
       const res = await invitacionesApi.reenviar(id);
-      setMensajeExito(res.mensaje);
+      if (res.email_enviado === false) {
+        setFallbackEnlaceInvitacion({
+          url: res.url_activacion || '',
+          email,
+          detalle: res.email_error || 'No hay configuración de correo activa.'
+        });
+        setMensajeError(res.mensaje);
+      } else {
+        setMensajeExito(res.mensaje);
+      }
       refetchInvitaciones();
     } catch (err: any) {
       setMensajeError(err.response?.data?.error || 'Error al reenviar la invitación.');
@@ -249,6 +271,34 @@ export default function PersonalListPage() {
         <div className="bg-rose-50 border border-rose-200 text-rose-800 px-4 py-3 rounded-xl flex items-start gap-3 text-sm">
           <AlertCircle className="w-5 h-5 text-rose-600 mt-0.5 shrink-0" />
           <span>{mensajeError}</span>
+        </div>
+      )}
+
+      {fallbackEnlaceInvitacion && (
+        <div className="bg-amber-50 border border-amber-300 text-amber-950 px-4 py-3.5 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          <div className="space-y-1">
+            <div className="font-bold">Enlace de activación manual para {fallbackEnlaceInvitacion.email}:</div>
+            <div className="font-mono break-all bg-white/90 px-2.5 py-1.5 rounded border border-amber-200 select-all">
+              {fallbackEnlaceInvitacion.url}
+            </div>
+            <div className="text-amber-800 flex items-center gap-2 pt-0.5">
+              <span>Puedes copiarlo y enviárselo por WhatsApp/Slack o configurar el correo en:</span>
+              <Link to="/configuracion?tab=correo" className="font-semibold underline inline-flex items-center gap-1 text-indigo-700">
+                Config. Correo <ExternalLink className="w-3 h-3" />
+              </Link>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              navigator.clipboard?.writeText(fallbackEnlaceInvitacion.url);
+              setMensajeExito(`Enlace de invitación para ${fallbackEnlaceInvitacion.email} copiado al portapapeles.`);
+            }}
+            className="px-3 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-semibold flex items-center gap-1.5 shrink-0 cursor-pointer"
+          >
+            <Copy className="w-3.5 h-3.5" />
+            <span>Copiar Enlace</span>
+          </button>
         </div>
       )}
 

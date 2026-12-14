@@ -9,10 +9,17 @@ class ContactoEmpresaSerializer(serializers.ModelSerializer):
 
 class EmpresaSerializer(serializers.ModelSerializer):
     contactos = ContactoEmpresaSerializer(many=True)
+    sitio_web = serializers.CharField(required=False, allow_blank=True, allow_null=True, max_length=255)
 
     class Meta:
         model = Empresa
         fields = '__all__'
+
+    def validate_sitio_web(self, value):
+        if value is None:
+            return None
+        limpio = str(value).strip()
+        return limpio or None
 
     def validate(self, data):
         contactos = self.initial_data.get('contactos', [])

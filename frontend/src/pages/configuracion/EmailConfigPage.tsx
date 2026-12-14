@@ -4,13 +4,31 @@ import { emailConfigApi } from '../../api/emailConfig';
 import { ConfiguracionEmail } from '../../types';
 import { useAuth } from '../../hooks/useAuth';
 
-const PROVEEDOR_PRESETS: Record<string, { host: string; port: number; use_tls: boolean; use_ssl: boolean; help: string; link?: string }> = {
+const PROVEEDOR_PRESETS: Record<string, { host: string; port: number; use_tls: boolean; use_ssl: boolean; isHttpApi?: boolean; help: string; link?: string }> = {
+  BREVO_API: {
+    host: 'api.brevo.com',
+    port: 443,
+    use_tls: true,
+    use_ssl: false,
+    isHttpApi: true,
+    help: 'Usa API HTTP v3 por puerto 443 (inmune a bloqueos SMTP de Render Gratis). En Brevo > SMTP & API > pestaña "API Keys", genera una clave API v3 (comienza con xkeysib-...).',
+    link: 'https://app.brevo.com/settings/keys/api'
+  },
+  RESEND: {
+    host: 'api.resend.com',
+    port: 443,
+    use_tls: true,
+    use_ssl: false,
+    isHttpApi: true,
+    help: 'API HTTP moderna por puerto 443 (sin bloqueos de Render). Genera una API Key en resend.com/api-keys (comienza con re_...).',
+    link: 'https://resend.com/api-keys'
+  },
   GMAIL: {
     host: 'smtp.gmail.com',
     port: 587,
     use_tls: true,
     use_ssl: false,
-    help: 'Para Gmail se requiere una "Contraseña de Aplicación" de 16 caracteres (creada en Seguridad > Verificación en 2 pasos de tu cuenta Google). No uses tu contraseña personal habitual.',
+    help: 'Para Gmail se requiere una "Contraseña de Aplicación" de 16 caracteres (Verificación en 2 pasos de Google). Nota: los puertos SMTP 587/465 pueden estar restringidos en Render Gratis.',
     link: 'https://myaccount.google.com/apppasswords'
   },
   OUTLOOK: {
@@ -32,7 +50,7 @@ const PROVEEDOR_PRESETS: Record<string, { host: string; port: number; use_tls: b
     port: 587,
     use_tls: true,
     use_ssl: false,
-    help: 'En Brevo: Ve a tu perfil (arriba a la derecha) > SMTP & API > pestaña "SMTP". Copia tu usuario y genera una clave SMTP.',
+    help: 'En Brevo: SMTP & API > pestaña "SMTP". Si Render bloquea el puerto 587 en plan gratuito, elige arriba "Brevo API HTTP v3 (Puerto 443)".',
     link: 'https://app.brevo.com/settings/keys/smtp'
   },
   MAILJET: {
@@ -60,19 +78,20 @@ export const EmailConfigPage: React.FC<EmailConfigPageProps> = ({ embedded = fal
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
+  const [sinConfigEnBD, setSinConfigEnBD] = useState(false);
   const [mensajeExito, setMensajeExito] = useState<string | null>(null);
   const [mensajeError, setMensajeError] = useState<string | null>(null);
 
   const [formData, setFormData] = useState<ConfiguracionEmail>({
-    proveedor: 'BREVO',
-    host: 'smtp-relay.brevo.com',
-    port: 587,
-    usuario: '',
+    proveedor: 'BREVO_API',
+    host: 'api.brevo.com',
+    port: 443,
+    usuario: 'api-key',
     password: '',
     tiene_password: false,
     use_tls: true,
     use_ssl: false,
-    remitente_default: 'Gestor de Proyectos <noreply@empresa.com>',
+    remitente_default: 'Gestor de Proyectos <thomastrigoschaile99@gmail.com>',
     activo: true
   });
 
@@ -90,13 +109,17 @@ export const EmailConfigPage: React.FC<EmailConfigPageProps> = ({ embedded = fal
       setLoading(true);
       const activa = await emailConfigApi.getActiva();
       if (activa) {
+        setSinConfigEnBD(false);
         setFormData({
           ...activa,
           password: '' // la contraseña nunca viaja desde el backend
         });
+      } else {
+        setSinConfigEnBD(true);
       }
     } catch (err: any) {
       console.error('Error cargando configuración:', err);
+      setSinConfigEnBD(true);
     } finally {
       setLoading(false);
     }
@@ -111,7 +134,8 @@ export const EmailConfigPage: React.FC<EmailConfigPageProps> = ({ embedded = fal
       host: preset.host || prev.host,
       port: preset.port,
       use_tls: preset.use_tls,
-      use_ssl: preset.use_ssl
+      use_ssl: preset.use_ssl,
+      usuario: preset.isHttpApi ? (prov === 'BREVO_API' ? 'api-key' : 'resend') : (prev.usuario === 'api-key' || prev.usuario === 'resend' ? '' : prev.usuario),
     }));
   };
 
@@ -137,13 +161,21 @@ export const EmailConfigPage: React.FC<EmailConfigPageProps> = ({ embedded = fal
         delete dataToSave.password; // no sobreescribir si está vacío
       }
       const guardada = await emailConfigApi.guardar(dataToSave);
+      setSinConfigEnBD(false);
       setFormData({
         ...guardada,
         password: ''
       });
-      setMensajeExito('✅ Configuración de correo guardada con éxito. Las credenciales fueron cifradas con AES-Fernet.');
+      setMensajeExito('✅ Configuración de correo guardada con éxito en la base de datos. Las credenciales fueron cifradas con AES-Fernet.');
     } catch (err: any) {
-      setMensajeError(err.response?.data?.error || err.message || 'Error al guardar la configuración.');
+      const errData = err.response?.data;
+      const errText =
+        errData?.error ||
+        errData?.detail ||
+        (typeof errData === 'object' && errData ? Object.values(errData).flat().join(' ') : null) ||
+        err.message ||
+        'Error al guardar la configuración.';
+      setMensajeError(String(errText));
     } finally {
       setSaving(false);
     }
@@ -152,6 +184,12 @@ export const EmailConfigPage: React.FC<EmailConfigPageProps> = ({ embedded = fal
   const handleProbarConexion = async () => {
     if (!emailDestinoPrueba) {
       setMensajeError('Por favor especifica un correo destinatario para la prueba.');
+      return;
+    }
+    if (!formData.tiene_password && !(formData.password || '').trim()) {
+      setMensajeError(
+        'Falta ingresar tu API Key o Contraseña de Aplicación antes de probar o guardar (actualmente no hay credenciales guardadas en la base de datos de producción).'
+      );
       return;
     }
 
@@ -220,6 +258,15 @@ export const EmailConfigPage: React.FC<EmailConfigPageProps> = ({ embedded = fal
         </div>
       )}
 
+      {sinConfigEnBD && (
+        <div className="bg-amber-50 border border-amber-300 text-amber-900 px-4 py-3.5 rounded-xl flex items-start gap-3 shadow-xs">
+          <AlertCircle className="w-5 h-5 text-amber-600 mt-0.5 shrink-0" />
+          <div className="text-xs leading-relaxed">
+            <strong>No hay servidor de correo guardado en la base de datos actual:</strong> si ves el error de credenciales incompletas, ingresa tu <strong>API Key v3 de Brevo</strong> (o clave SMTP), completa el remitente y pulsa <strong>Guardar Configuración</strong>. Usar <strong>Brevo API HTTP v3 (Puerto 443)</strong> evita que Render bloquee los puertos SMTP tradicionales.
+          </div>
+        </div>
+      )}
+
       {/* Alertas */}
       {mensajeExito && (
         <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-3 rounded-lg flex items-start gap-3 shadow-sm animate-fade-in">
@@ -276,7 +323,7 @@ export const EmailConfigPage: React.FC<EmailConfigPageProps> = ({ embedded = fal
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             {/* Proveedor */}
-            <div>
+            <div className={currentPreset.isHttpApi ? 'md:col-span-2' : ''}>
               <label className="block text-sm font-medium text-gray-700 mb-1">
                 Proveedor de Correo
               </label>
@@ -286,66 +333,72 @@ export const EmailConfigPage: React.FC<EmailConfigPageProps> = ({ embedded = fal
                 onChange={handleProveedorChange}
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 text-sm bg-white"
               >
-                <option value="BREVO">Brevo / Sendinblue (Recomendado - 300 envíos/día gratis)</option>
-                <option value="GMAIL">Google Gmail (Requiere Contraseña de Aplicación)</option>
-                <option value="OUTLOOK">Microsoft Outlook / Office 365</option>
-                <option value="SENDGRID">SendGrid</option>
-                <option value="MAILJET">Mailjet</option>
+                <option value="BREVO_API">Brevo API HTTP v3 (Puerto 443 · Recomendado en Render Gratis)</option>
+                <option value="RESEND">Resend API HTTP (Puerto 443)</option>
+                <option value="BREVO">Brevo / Sendinblue (SMTP puerto 587)</option>
+                <option value="GMAIL">Google Gmail (SMTP · Requiere Contraseña de Aplicación)</option>
+                <option value="OUTLOOK">Microsoft Outlook / Office 365 (SMTP)</option>
+                <option value="SENDGRID">SendGrid (SMTP)</option>
+                <option value="MAILJET">Mailjet (SMTP)</option>
                 <option value="OTRO">Servidor SMTP Personalizado</option>
               </select>
             </div>
 
-            {/* Host */}
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Servidor Host SMTP
-              </label>
-              <input
-                type="text"
-                name="host"
-                value={formData.host}
-                onChange={handleChange}
-                required
-                placeholder="smtp.gmail.com"
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 text-sm font-mono"
-              />
-            </div>
+            {!currentPreset.isHttpApi && (
+              <>
+                {/* Host */}
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Servidor Host SMTP
+                  </label>
+                  <input
+                    type="text"
+                    name="host"
+                    value={formData.host}
+                    onChange={handleChange}
+                    required
+                    placeholder="smtp.gmail.com"
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 text-sm font-mono"
+                  />
+                </div>
 
-            {/* Puerto */}
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Puerto SMTP
-              </label>
-              <input
-                type="number"
-                name="port"
-                value={formData.port}
-                onChange={handleChange}
-                required
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 text-sm font-mono"
-              />
-            </div>
+                {/* Puerto */}
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    Puerto SMTP
+                  </label>
+                  <input
+                    type="number"
+                    name="port"
+                    value={formData.port}
+                    onChange={handleChange}
+                    required
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 text-sm font-mono"
+                  />
+                </div>
 
-            {/* Usuario / Email */}
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                {formData.proveedor === 'BREVO' ? 'Usuario / Login SMTP (Proporcionado por Brevo)' : 'Usuario / Email de Autenticación'}
-              </label>
-              <input
-                type="text"
-                name="usuario"
-                value={formData.usuario}
-                onChange={handleChange}
-                required
-                placeholder={formData.proveedor === 'BREVO' ? 'bc796f001@smtp-brevo.com' : 'tucorreo@gmail.com'}
-                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 text-sm font-mono"
-              />
-              {formData.proveedor === 'BREVO' && (
-                <p className="text-[11px] text-gray-500 mt-1">
-                  En Brevo es el identificador generado (ej: <code className="bg-gray-100 px-1 rounded text-indigo-700">bc796f001@smtp-brevo.com</code>). <strong>NO</strong> pongas tu correo de Gmail aquí.
-                </p>
-              )}
-            </div>
+                {/* Usuario / Email */}
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">
+                    {formData.proveedor === 'BREVO' ? 'Usuario / Login SMTP (Proporcionado por Brevo)' : 'Usuario / Email de Autenticación'}
+                  </label>
+                  <input
+                    type="text"
+                    name="usuario"
+                    value={formData.usuario}
+                    onChange={handleChange}
+                    required
+                    placeholder={formData.proveedor === 'BREVO' ? 'bc796f001@smtp-brevo.com' : 'tucorreo@gmail.com'}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 text-sm font-mono"
+                  />
+                  {formData.proveedor === 'BREVO' && (
+                    <p className="text-[11px] text-gray-500 mt-1">
+                      En Brevo es el identificador generado (ej: <code className="bg-gray-100 px-1 rounded text-indigo-700">bc796f001@smtp-brevo.com</code>). <strong>NO</strong> pongas tu correo de Gmail aquí.
+                    </p>
+                  )}
+                </div>
+              </>
+            )}
 
             {/* Contraseña / App Password */}
             <div className="md:col-span-2">
@@ -378,7 +431,11 @@ export const EmailConfigPage: React.FC<EmailConfigPageProps> = ({ embedded = fal
                     rel="noreferrer"
                     className="inline-flex items-center text-indigo-600 hover:underline font-semibold ml-1 shrink-0"
                   >
-                    {formData.proveedor === 'BREVO'
+                    {formData.proveedor === 'BREVO_API'
+                      ? 'Generar API Key v3 en Brevo'
+                      : formData.proveedor === 'RESEND'
+                      ? 'Generar API Key en Resend'
+                      : formData.proveedor === 'BREVO'
                       ? 'Obtener Clave SMTP en Brevo'
                       : formData.proveedor === 'GMAIL'
                       ? 'Crear contraseña en Google'
@@ -407,30 +464,32 @@ export const EmailConfigPage: React.FC<EmailConfigPageProps> = ({ embedded = fal
               </p>
             </div>
 
-            {/* Protocolos de Seguridad */}
-            <div className="flex items-center gap-6 md:col-span-2 pt-2">
-              <label className="inline-flex items-center text-sm font-medium text-gray-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  name="use_tls"
-                  checked={formData.use_tls}
-                  onChange={handleChange}
-                  className="rounded text-indigo-600 focus:ring-indigo-500 mr-2 h-4 w-4"
-                />
-                Utilizar TLS (STARTTLS - Recomendado en puerto 587)
-              </label>
+            {/* Protocolos de Seguridad (solo SMTP clásico) */}
+            {!currentPreset.isHttpApi && (
+              <div className="flex items-center gap-6 md:col-span-2 pt-2">
+                <label className="inline-flex items-center text-sm font-medium text-gray-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    name="use_tls"
+                    checked={formData.use_tls}
+                    onChange={handleChange}
+                    className="rounded text-indigo-600 focus:ring-indigo-500 mr-2 h-4 w-4"
+                  />
+                  Utilizar TLS (STARTTLS - Recomendado en puerto 587)
+                </label>
 
-              <label className="inline-flex items-center text-sm font-medium text-gray-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  name="use_ssl"
-                  checked={formData.use_ssl}
-                  onChange={handleChange}
-                  className="rounded text-indigo-600 focus:ring-indigo-500 mr-2 h-4 w-4"
-                />
-                Utilizar SSL directo (Puerto 465)
-              </label>
-            </div>
+                <label className="inline-flex items-center text-sm font-medium text-gray-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    name="use_ssl"
+                    checked={formData.use_ssl}
+                    onChange={handleChange}
+                    className="rounded text-indigo-600 focus:ring-indigo-500 mr-2 h-4 w-4"
+                  />
+                  Utilizar SSL directo (Puerto 465)
+                </label>
+              </div>
+            )}
           </div>
 
           <div className="flex justify-end pt-4 border-t">

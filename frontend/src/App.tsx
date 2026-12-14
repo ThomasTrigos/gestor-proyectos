@@ -11,6 +11,7 @@ import { ErrorBoundary } from './components/layout/ErrorBoundary';
 // Pages
 import LoginPage from './pages/auth/LoginPage';
 import ActivarCuentaPage from './pages/auth/ActivarCuentaPage';
+import CambiarClaveInicialPage from './pages/auth/CambiarClaveInicialPage';
 import EmpresasListPage from './pages/empresas/EmpresasListPage';
 import EmpresaFormPage from './pages/empresas/EmpresaFormPage';
 import PersonalListPage from './pages/personal/PersonalListPage';
@@ -51,6 +52,7 @@ function AppRoutes() {
       <Route path="/tareas/:id/confirmar" element={<TareaConfirmacionPage />} />
 
       <Route element={<ProtectedRoute />}>
+        <Route path="/cambiar-clave-inicial" element={<CambiarClaveInicialPage />} />
         <Route element={<MainLayout />}>
           <Route path="/" element={<RootRedirect />} />
           

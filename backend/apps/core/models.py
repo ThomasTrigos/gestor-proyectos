@@ -82,20 +82,22 @@ class Recordatorio(models.Model):
 
 class ConfiguracionEmail(models.Model):
     PROVEEDORES = (
+        ('BREVO_API', 'Brevo API HTTP v3 (Puerto 443 - Recomendado Render)'),
+        ('RESEND', 'Resend API HTTP (Puerto 443)'),
         ('GMAIL', 'Google Gmail'),
         ('OUTLOOK', 'Microsoft Outlook / Office 365'),
         ('SENDGRID', 'SendGrid'),
-        ('BREVO', 'Brevo / Sendinblue'),
+        ('BREVO', 'Brevo / Sendinblue (SMTP)'),
         ('MAILJET', 'Mailjet'),
         ('OTRO', 'Servidor SMTP Personalizado'),
     )
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    proveedor = models.CharField(max_length=50, choices=PROVEEDORES, default='GMAIL')
-    host = models.CharField(max_length=255, default='smtp.gmail.com')
-    port = models.IntegerField(default=587)
-    usuario = models.CharField(max_length=255, help_text="Usuario o dirección de correo para autenticación SMTP")
-    password_cifrado = models.TextField(help_text="Contraseña cifrada con algoritmo simétrico")
+    proveedor = models.CharField(max_length=50, choices=PROVEEDORES, default='BREVO_API')
+    host = models.CharField(max_length=255, default='api.brevo.com', blank=True)
+    port = models.IntegerField(default=443)
+    usuario = models.CharField(max_length=255, blank=True, default='', help_text="Usuario SMTP o identificador (opcional en API HTTP)")
+    password_cifrado = models.TextField(help_text="Contraseña SMTP o API Key cifrada con algoritmo simétrico")
     use_tls = models.BooleanField(default=True)
     use_ssl = models.BooleanField(default=False)
     remitente_default = models.CharField(max_length=255, default='Gestor de Proyectos <noreply@gestorproyectos.com>')

@@ -161,7 +161,8 @@ const ReunionesCalendarPage: React.FC = () => {
 
   const [currentDate, setCurrentDate] = useState(new Date());
 
-  // Filtros de visualización activa
+  // Filtros y enfoque por cápsula
+  type CategoriaCalendario = 'reuniones' | 'tareasInicio' | 'tareasFin' | 'financiacion' | 'recordatorios';
   const [filtros, setFiltros] = useState({
     reuniones: true,
     financiacion: true,
@@ -169,6 +170,17 @@ const ReunionesCalendarPage: React.FC = () => {
     tareasFin: true,
     recordatorios: true,
   });
+  const [categoriaEnfocada, setCategoriaEnfocada] = useState<CategoriaCalendario | null>(null);
+
+  const toggleFocusCategoria = (cat: CategoriaCalendario) => {
+    setCategoriaEnfocada(prev => {
+      const next = prev === cat ? null : cat;
+      if (next) {
+        setFiltros(f => (f[cat] ? f : { ...f, [cat]: true }));
+      }
+      return next;
+    });
+  };
 
   // Estado para arrastrar y soltar (Drag and Drop)
   const [draggingItem, setDraggingItem] = useState<{
@@ -949,61 +961,145 @@ const ReunionesCalendarPage: React.FC = () => {
         </div>
       )}
 
-      {/* Resumen mensual en tarjetas pequeñas */}
-      <div className={`grid ${isManagerOrHR ? 'grid-cols-2 sm:grid-cols-5' : 'grid-cols-2 sm:grid-cols-4'} gap-3`}>
-        <div className="bg-blue-50/70 border border-blue-200 rounded-xl p-3 flex items-center gap-3">
-          <div className="p-2.5 bg-blue-100 text-blue-700 rounded-lg">
-            <CalendarIcon size={20} />
-          </div>
-          <div>
-            <div className="text-xs text-blue-700 font-medium">Reuniones ({MESES[month]})</div>
-            <div className="text-lg font-bold text-blue-900">{statsMes.totReuniones}</div>
-          </div>
-        </div>
-
-        {/* Inicios de Tareas */}
-        <div className="bg-sky-50/70 border border-sky-200 rounded-xl p-3 flex items-center gap-3">
-          <div className="p-2.5 bg-sky-100 text-sky-700 rounded-lg">
-            <Rocket size={20} />
-          </div>
-          <div>
-            <div className="text-xs text-sky-700 font-medium">Inicios de Tareas</div>
-            <div className="text-lg font-bold text-sky-900">{statsMes.totTareasInicio}</div>
-          </div>
-        </div>
-
-        {/* Entregas de Tareas */}
-        <div className="bg-amber-50/70 border border-amber-200 rounded-xl p-3 flex items-center gap-3">
-          <div className="p-2.5 bg-amber-100 text-amber-700 rounded-lg">
-            <CheckSquare size={20} />
-          </div>
-          <div>
-            <div className="text-xs text-amber-700 font-medium">Entregas de Tareas</div>
-            <div className="text-lg font-bold text-amber-900">{statsMes.totTareasFin}</div>
-          </div>
-        </div>
-
-        {isManagerOrHR && (
-          <div className="bg-emerald-50/70 border border-emerald-200 rounded-xl p-3 flex items-center gap-3">
-            <div className="p-2.5 bg-emerald-100 text-emerald-700 rounded-lg">
-              <DollarSign size={20} />
+      {/* Resumen mensual en cápsulas interactivas (clic para resaltar y atenuar el resto) */}
+      <div className="space-y-2">
+        <div className={`grid ${isManagerOrHR ? 'grid-cols-2 sm:grid-cols-5' : 'grid-cols-2 sm:grid-cols-4'} gap-3`}>
+          <button
+            type="button"
+            onClick={() => toggleFocusCategoria('reuniones')}
+            className={`text-left bg-blue-50/70 border rounded-xl p-3 flex items-center gap-3 transition-all cursor-pointer ${
+              categoriaEnfocada === 'reuniones'
+                ? 'border-blue-600 ring-2 ring-blue-400 shadow-md scale-[1.02] bg-blue-100/80'
+                : categoriaEnfocada !== null
+                ? 'border-blue-200 opacity-45 hover:opacity-85'
+                : 'border-blue-200 hover:border-blue-400 hover:shadow-xs'
+            }`}
+            title="Clic para destacar Reuniones y atenuar las demás categorías"
+          >
+            <div className="p-2.5 bg-blue-100 text-blue-700 rounded-lg shrink-0">
+              <CalendarIcon size={20} />
             </div>
-            <div>
-              <div className="text-xs text-emerald-700 font-medium">Finanzas & Cobros</div>
-              <div className="text-lg font-bold text-emerald-900">{statsMes.totFinanzas}</div>
+            <div className="min-w-0">
+              <div className="text-xs text-blue-700 font-medium truncate">Reuniones ({MESES[month]})</div>
+              <div className="text-lg font-bold text-blue-900">{statsMes.totReuniones}</div>
             </div>
+          </button>
+
+          {/* Inicios de Tareas */}
+          <button
+            type="button"
+            onClick={() => toggleFocusCategoria('tareasInicio')}
+            className={`text-left bg-sky-50/70 border rounded-xl p-3 flex items-center gap-3 transition-all cursor-pointer ${
+              categoriaEnfocada === 'tareasInicio'
+                ? 'border-sky-600 ring-2 ring-sky-400 shadow-md scale-[1.02] bg-sky-100/80'
+                : categoriaEnfocada !== null
+                ? 'border-sky-200 opacity-45 hover:opacity-85'
+                : 'border-sky-200 hover:border-sky-400 hover:shadow-xs'
+            }`}
+            title="Clic para destacar Inicios de Tareas y atenuar las demás categorías"
+          >
+            <div className="p-2.5 bg-sky-100 text-sky-700 rounded-lg shrink-0">
+              <Rocket size={20} />
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs text-sky-700 font-medium truncate">Inicios de Tareas</div>
+              <div className="text-lg font-bold text-sky-900">{statsMes.totTareasInicio}</div>
+            </div>
+          </button>
+
+          {/* Entregas de Tareas */}
+          <button
+            type="button"
+            onClick={() => toggleFocusCategoria('tareasFin')}
+            className={`text-left bg-amber-50/70 border rounded-xl p-3 flex items-center gap-3 transition-all cursor-pointer ${
+              categoriaEnfocada === 'tareasFin'
+                ? 'border-amber-600 ring-2 ring-amber-400 shadow-md scale-[1.02] bg-amber-100/80'
+                : categoriaEnfocada !== null
+                ? 'border-amber-200 opacity-45 hover:opacity-85'
+                : 'border-amber-200 hover:border-amber-400 hover:shadow-xs'
+            }`}
+            title="Clic para destacar Entregas de Tareas y atenuar las demás categorías"
+          >
+            <div className="p-2.5 bg-amber-100 text-amber-700 rounded-lg shrink-0">
+              <CheckSquare size={20} />
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs text-amber-700 font-medium truncate">Entregas de Tareas</div>
+              <div className="text-lg font-bold text-amber-900">{statsMes.totTareasFin}</div>
+            </div>
+          </button>
+
+          {isManagerOrHR && (
+            <button
+              type="button"
+              onClick={() => toggleFocusCategoria('financiacion')}
+              className={`text-left bg-emerald-50/70 border rounded-xl p-3 flex items-center gap-3 transition-all cursor-pointer ${
+                categoriaEnfocada === 'financiacion'
+                  ? 'border-emerald-600 ring-2 ring-emerald-400 shadow-md scale-[1.02] bg-emerald-100/80'
+                  : categoriaEnfocada !== null
+                  ? 'border-emerald-200 opacity-45 hover:opacity-85'
+                  : 'border-emerald-200 hover:border-emerald-400 hover:shadow-xs'
+              }`}
+              title="Clic para destacar Finanzas y Cobros y atenuar las demás categorías"
+            >
+              <div className="p-2.5 bg-emerald-100 text-emerald-700 rounded-lg shrink-0">
+                <DollarSign size={20} />
+              </div>
+              <div className="min-w-0">
+                <div className="text-xs text-emerald-700 font-medium truncate">Finanzas & Cobros</div>
+                <div className="text-lg font-bold text-emerald-900">{statsMes.totFinanzas}</div>
+              </div>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => toggleFocusCategoria('recordatorios')}
+            className={`text-left bg-purple-50/70 border rounded-xl p-3 flex items-center gap-3 transition-all cursor-pointer ${
+              categoriaEnfocada === 'recordatorios'
+                ? 'border-purple-600 ring-2 ring-purple-400 shadow-md scale-[1.02] bg-purple-100/80'
+                : categoriaEnfocada !== null
+                ? 'border-purple-200 opacity-45 hover:opacity-85'
+                : 'border-purple-200 hover:border-purple-400 hover:shadow-xs'
+            }`}
+            title="Clic para destacar Notas y Avisos y atenuar las demás categorías"
+          >
+            <div className="p-2.5 bg-purple-100 text-purple-700 rounded-lg shrink-0">
+              <Bell size={20} />
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs text-purple-700 font-medium truncate">Notas & Avisos</div>
+              <div className="text-lg font-bold text-purple-900">{statsMes.totRecordatorios}</div>
+            </div>
+          </button>
+        </div>
+
+        {categoriaEnfocada && (
+          <div className="flex items-center justify-between px-3.5 py-2 rounded-xl bg-indigo-50 border border-indigo-200 text-xs text-indigo-900">
+            <span>
+              Modo enfoque activo: destacando{' '}
+              <strong>
+                {categoriaEnfocada === 'reuniones'
+                  ? 'Reuniones'
+                  : categoriaEnfocada === 'tareasInicio'
+                  ? 'Inicios de Tareas'
+                  : categoriaEnfocada === 'tareasFin'
+                  ? 'Entregas de Tareas'
+                  : categoriaEnfocada === 'financiacion'
+                  ? 'Finanzas & Cobros'
+                  : 'Notas & Avisos'}
+              </strong>
+              . Las demás actividades se muestran atenuadas en segundo plano.
+            </span>
+            <button
+              type="button"
+              onClick={() => setCategoriaEnfocada(null)}
+              className="font-semibold text-indigo-700 hover:text-indigo-900 underline ml-3 shrink-0 cursor-pointer"
+            >
+              ✕ Quitar enfoque
+            </button>
           </div>
         )}
-
-        <div className="bg-purple-50/70 border border-purple-200 rounded-xl p-3 flex items-center gap-3">
-          <div className="p-2.5 bg-purple-100 text-purple-700 rounded-lg">
-            <Bell size={20} />
-          </div>
-          <div>
-            <div className="text-xs text-purple-700 font-medium">Notas & Avisos</div>
-            <div className="text-lg font-bold text-purple-900">{statsMes.totRecordatorios}</div>
-          </div>
-        </div>
       </div>
 
       {/* Calendar Card */}
@@ -1139,6 +1235,20 @@ const ReunionesCalendarPage: React.FC = () => {
             const dayRecs = filtros.recordatorios ? (recordatoriosByDate[dateKey] || []) : [];
             const totalItems = dayReuniones.length + dayFinanzas.length + dayTareasInicio.length + dayTareasFin.length + dayRecs.length;
 
+            const hayEnfoque = categoriaEnfocada !== null;
+            const cantidadEnfocadaDia =
+              categoriaEnfocada === 'reuniones'
+                ? dayReuniones.length
+                : categoriaEnfocada === 'tareasInicio'
+                ? dayTareasInicio.length
+                : categoriaEnfocada === 'tareasFin'
+                ? dayTareasFin.length
+                : categoriaEnfocada === 'financiacion'
+                ? dayFinanzas.length
+                : categoriaEnfocada === 'recordatorios'
+                ? dayRecs.length
+                : 0;
+
             const isToday =
               new Date().getDate() === day &&
               new Date().getMonth() === month &&
@@ -1146,6 +1256,208 @@ const ReunionesCalendarPage: React.FC = () => {
 
             const isSelected = selectedDateKey === dateKey && isModalOpen;
             const isDragOver = dragOverDate === dateKey;
+
+            const clsReunion =
+              categoriaEnfocada === 'reuniones'
+                ? 'ring-2 ring-blue-500 bg-blue-200/90 font-bold shadow-sm'
+                : hayEnfoque
+                ? 'opacity-25 saturate-50 scale-[0.98] hover:opacity-75'
+                : '';
+            const clsTareaIni =
+              categoriaEnfocada === 'tareasInicio'
+                ? 'ring-2 ring-sky-500 bg-sky-200/90 font-bold shadow-sm'
+                : hayEnfoque
+                ? 'opacity-25 saturate-50 scale-[0.98] hover:opacity-75'
+                : '';
+            const clsTareaFin =
+              categoriaEnfocada === 'tareasFin'
+                ? 'ring-2 ring-amber-500 bg-amber-200/90 font-bold shadow-sm'
+                : hayEnfoque
+                ? 'opacity-25 saturate-50 scale-[0.98] hover:opacity-75'
+                : '';
+            const clsFinanza =
+              categoriaEnfocada === 'financiacion'
+                ? 'ring-2 ring-emerald-500 bg-emerald-200/90 font-bold shadow-sm'
+                : hayEnfoque
+                ? 'opacity-25 saturate-50 scale-[0.98] hover:opacity-75'
+                : '';
+            const clsRec =
+              categoriaEnfocada === 'recordatorios'
+                ? 'ring-2 ring-purple-500 bg-purple-200/90 font-bold shadow-sm'
+                : hayEnfoque
+                ? 'opacity-25 saturate-50 scale-[0.98] hover:opacity-75'
+                : '';
+
+            const reunionesSlice = dayReuniones.slice(0, categoriaEnfocada === 'reuniones' ? 6 : hayEnfoque ? 2 : 3);
+            const tareasInicioSlice = dayTareasInicio.slice(0, categoriaEnfocada === 'tareasInicio' ? 6 : hayEnfoque ? 2 : 3);
+            const tareasFinSlice = dayTareasFin.slice(0, categoriaEnfocada === 'tareasFin' ? 6 : hayEnfoque ? 2 : 3);
+            const finanzasSlice = dayFinanzas.slice(0, categoriaEnfocada === 'financiacion' ? 6 : hayEnfoque ? 2 : 3);
+            const recsSlice = dayRecs.slice(0, categoriaEnfocada === 'recordatorios' ? 6 : hayEnfoque ? 2 : 2);
+
+            const renderReunionesBlock = () =>
+              reunionesSlice.map(r => {
+                const fStr = r.fecha_hora_inicio || r.fecha_hora || '';
+                const timeStr = fStr ? new Date(fStr).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }) : '';
+                const titulo = r.titulo || r.motivo || 'Reunión';
+                const arrastrable = puedeArrastrarReunion(r);
+                return (
+                  <div
+                    key={`r-${r.id}`}
+                    draggable={arrastrable}
+                    onDragStart={(e) => arrastrable && handleDragStart(e, {
+                      tipo: 'reunion',
+                      id: r.id,
+                      titulo,
+                      fechaOrigen: dateKey,
+                      raw: r
+                    })}
+                    onDragEnd={handleDragEnd}
+                    className={`calendar-event-item px-2 py-1 bg-blue-100 text-blue-900 rounded font-medium flex items-start gap-1.5 border border-blue-200 transition-all select-none shadow-2xs whitespace-normal break-words ${
+                      arrastrable ? 'cursor-grab active:cursor-grabbing hover:bg-blue-200' : 'cursor-pointer opacity-95'
+                    } ${clsReunion}`}
+                    title={`Reunión: ${timeStr} - ${titulo} ${arrastrable ? '(Arrastre para reprogramar)' : '(Impuesta por otra persona — fecha fija)'}`}
+                  >
+                    <span className="w-2 h-2 rounded-full bg-blue-600 shrink-0 mt-1"></span>
+                    <span className="whitespace-normal break-words leading-tight">
+                      {!arrastrable && '🔒 '}{timeStr ? `${timeStr} ` : ''}{titulo}
+                    </span>
+                  </div>
+                );
+              });
+
+            const renderTareasInicioBlock = () =>
+              tareasInicioSlice.map(t => {
+                const arrastrable = puedeArrastrarTarea(t);
+                const editable = puedeEditarTarea(t);
+                return (
+                  <div
+                    key={`t-ini-${t.id}`}
+                    draggable={arrastrable}
+                    onDragStart={(e) => arrastrable && handleDragStart(e, {
+                      tipo: 'tarea_inicio',
+                      id: t.id,
+                      titulo: `Inicio: ${t.titulo}`,
+                      fechaOrigen: dateKey,
+                      raw: t
+                    })}
+                    onDragEnd={handleDragEnd}
+                    onClick={(e) => {
+                      if (editable) {
+                        e.stopPropagation();
+                        navigate(`/tareas/${t.id}/editar`);
+                      }
+                    }}
+                    className={`calendar-event-item px-2 py-1 bg-sky-100 text-sky-950 rounded font-semibold flex items-start gap-1.5 border border-sky-300 transition-all select-none shadow-2xs whitespace-normal break-words ${
+                      arrastrable ? 'cursor-grab active:cursor-grabbing hover:bg-sky-200' : 'cursor-pointer'
+                    } ${clsTareaIni}`}
+                    title={`🚀 Inicio de Tarea: ${t.titulo} (${t.proyecto_nombre || ''}) ${arrastrable ? '- Arrastre para mover fecha de inicio' : '- Fecha fijada por responsable'}`}
+                  >
+                    <span className="shrink-0 mt-0.5 leading-none">🚀</span>
+                    <span className="whitespace-normal break-words leading-tight">Inicio: {t.titulo}</span>
+                  </div>
+                );
+              });
+
+            const renderTareasFinBlock = () =>
+              tareasFinSlice.map(t => {
+                const arrastrable = puedeArrastrarTarea(t);
+                const editable = puedeEditarTarea(t);
+                return (
+                  <div
+                    key={`t-fin-${t.id}`}
+                    draggable={arrastrable}
+                    onDragStart={(e) => arrastrable && handleDragStart(e, {
+                      tipo: 'tarea_limite',
+                      id: t.id,
+                      titulo: `Entrega: ${t.titulo}`,
+                      fechaOrigen: dateKey,
+                      raw: t
+                    })}
+                    onDragEnd={handleDragEnd}
+                    onClick={(e) => {
+                      if (editable) {
+                        e.stopPropagation();
+                        navigate(`/tareas/${t.id}/editar`);
+                      }
+                    }}
+                    className={`calendar-event-item px-2 py-1 bg-amber-100 text-amber-950 rounded font-medium flex items-start gap-1.5 border border-amber-300 transition-all select-none shadow-2xs whitespace-normal break-words ${
+                      arrastrable ? 'cursor-grab active:cursor-grabbing hover:bg-amber-200' : 'cursor-pointer'
+                    } ${clsTareaFin}`}
+                    title={`🏁 Entrega / Límite: ${t.titulo} (${t.proyecto_nombre || ''}) ${arrastrable ? '- Arrastre para mover fecha límite' : '- Fecha límite fijada por responsable'}`}
+                  >
+                    <CheckSquare className="w-3.5 h-3.5 text-amber-700 shrink-0 mt-0.5" />
+                    <span className="whitespace-normal break-words leading-tight">Entrega: {t.titulo}</span>
+                  </div>
+                );
+              });
+
+            const renderFinanzasBlock = () =>
+              isManagerOrHR &&
+              finanzasSlice.map(fin => {
+                const montoFormat = fin.pagoEnDolares && fin.montoUsd
+                  ? `${fin.montoUsd} USD`
+                  : `${Number(fin.monto).toLocaleString('es-AR', { minimumFractionDigits: 0 })} ${fin.moneda}`;
+                const esDrag = puedeArrastrarCuota(fin);
+                return (
+                  <div
+                    key={`fin-${fin.id}`}
+                    draggable={esDrag}
+                    onDragStart={(e) => esDrag && handleDragStart(e, {
+                      tipo: 'cuota',
+                      id: fin.id,
+                      titulo: fin.titulo,
+                      fechaOrigen: dateKey,
+                      raw: fin
+                    })}
+                    onDragEnd={handleDragEnd}
+                    className={`calendar-event-item px-2 py-1 bg-emerald-100 text-emerald-950 rounded font-medium flex items-start gap-1.5 border border-emerald-200 transition-all select-none shadow-2xs whitespace-normal break-words ${
+                      esDrag ? 'cursor-grab active:cursor-grabbing hover:bg-emerald-200' : ''
+                    } ${clsFinanza}`}
+                    title={`Financiación: ${fin.titulo} (${montoFormat}) - ${fin.proyectoNombre || ''} ${esDrag ? '(Arrastre para reprogramar cobro)' : ''}`}
+                  >
+                    <DollarSign className="w-3.5 h-3.5 text-emerald-700 shrink-0 mt-0.5" />
+                    <span className="whitespace-normal break-words leading-tight font-semibold">{fin.titulo}</span>
+                  </div>
+                );
+              });
+
+            const renderRecsBlock = () =>
+              recsSlice.map(rec => {
+                const arrastrable = puedeArrastrarRecordatorio(rec);
+                return (
+                  <div
+                    key={`rec-${rec.id}`}
+                    draggable={arrastrable}
+                    onDragStart={(e) => arrastrable && handleDragStart(e, {
+                      tipo: 'recordatorio',
+                      id: rec.id!,
+                      titulo: rec.titulo,
+                      fechaOrigen: dateKey,
+                      raw: rec
+                    })}
+                    onDragEnd={handleDragEnd}
+                    className={`calendar-event-item px-2 py-1 rounded font-medium flex items-start gap-1.5 border transition-all select-none shadow-2xs whitespace-normal break-words ${
+                      arrastrable ? 'cursor-grab active:cursor-grabbing hover:bg-purple-200' : 'cursor-pointer'
+                    } ${
+                      rec.completado
+                        ? 'bg-gray-100 text-gray-500 line-through border-gray-200'
+                        : 'bg-purple-100 text-purple-950 border-purple-200'
+                    } ${clsRec}`}
+                    title={`Recordatorio: ${rec.titulo} ${arrastrable ? '(Arrastre para mover de fecha)' : ''}`}
+                  >
+                    <span className="w-2 h-2 rounded-full bg-purple-600 shrink-0 mt-1"></span>
+                    <span className="whitespace-normal break-words leading-tight">{rec.hora ? `${rec.hora} ` : ''}{rec.titulo}</span>
+                  </div>
+                );
+              });
+
+            const bloquesOrdenados = [
+              { key: 'reuniones', render: renderReunionesBlock },
+              { key: 'tareasInicio', render: renderTareasInicioBlock },
+              { key: 'tareasFin', render: renderTareasFinBlock },
+              { key: 'financiacion', render: renderFinanzasBlock },
+              { key: 'recordatorios', render: renderRecsBlock },
+            ].sort((a, b) => (a.key === categoriaEnfocada ? -1 : b.key === categoriaEnfocada ? 1 : 0));
 
             return (
               <div
@@ -1159,8 +1471,12 @@ const ReunionesCalendarPage: React.FC = () => {
                     ? 'border-indigo-500 ring-4 ring-indigo-300 bg-indigo-50/90 shadow-lg scale-[1.02] z-10'
                     : isSelected
                     ? 'border-primary-500 ring-2 ring-primary-300 bg-primary-50/30 shadow-md'
+                    : hayEnfoque && cantidadEnfocadaDia > 0
+                    ? 'border-indigo-400 ring-2 ring-indigo-200 bg-indigo-50/20 shadow-sm'
                     : isToday
                     ? 'border-blue-400 bg-blue-50/40 shadow-xs hover:border-primary-500 hover:shadow-md'
+                    : hayEnfoque
+                    ? 'border-gray-200 bg-gray-50/40 hover:border-primary-400 hover:bg-gray-50/80'
                     : 'border-gray-200 bg-white hover:border-primary-400 hover:bg-gray-50/80 hover:shadow-xs'
                 }`}
                 title={draggingItem ? `Suelte aquí para mover a este día (${dateKey})` : "Haga clic para ver los compromisos del día o registrar actividades"}
@@ -1171,6 +1487,8 @@ const ReunionesCalendarPage: React.FC = () => {
                     className={`text-sm font-bold px-2 py-0.5 rounded-full ${
                       isToday
                         ? 'bg-primary-600 text-white shadow-xs'
+                        : hayEnfoque && cantidadEnfocadaDia > 0
+                        ? 'bg-indigo-100 text-indigo-800'
                         : 'text-gray-700 group-hover:text-primary-600'
                     }`}
                   >
@@ -1181,163 +1499,9 @@ const ReunionesCalendarPage: React.FC = () => {
                   </span>
                 </div>
 
-                {/* Day Items List with Text Wrapping & Dynamic Font Sizing */}
+                {/* Day Items List (el tipo enfocado aparece primero y resaltado) */}
                 <div className="space-y-1.5 flex-1 overflow-y-auto max-h-[155px] pr-0.5 scrollbar-thin">
-                  {/* Reuniones */}
-                  {dayReuniones.slice(0, 3).map(r => {
-                    const fStr = r.fecha_hora_inicio || r.fecha_hora || '';
-                    const timeStr = fStr ? new Date(fStr).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' }) : '';
-                    const titulo = r.titulo || r.motivo || 'Reunión';
-                    const arrastrable = puedeArrastrarReunion(r);
-                    return (
-                      <div
-                        key={`r-${r.id}`}
-                        draggable={arrastrable}
-                        onDragStart={(e) => arrastrable && handleDragStart(e, {
-                          tipo: 'reunion',
-                          id: r.id,
-                          titulo,
-                          fechaOrigen: dateKey,
-                          raw: r
-                        })}
-                        onDragEnd={handleDragEnd}
-                        className={`calendar-event-item px-2 py-1 bg-blue-100 text-blue-900 rounded font-medium flex items-start gap-1.5 border border-blue-200 transition-all select-none shadow-2xs whitespace-normal break-words ${
-                          arrastrable ? 'cursor-grab active:cursor-grabbing hover:bg-blue-200' : 'cursor-pointer opacity-95'
-                        }`}
-                        title={`Reunión: ${timeStr} - ${titulo} ${arrastrable ? '(Arrastre para reprogramar)' : '(Impuesta por otra persona — fecha fija)'}`}
-                      >
-                        <span className="w-2 h-2 rounded-full bg-blue-600 shrink-0 mt-1"></span>
-                        <span className="whitespace-normal break-words leading-tight">
-                          {!arrastrable && '🔒 '}{timeStr ? `${timeStr} ` : ''}{titulo}
-                        </span>
-                      </div>
-                    );
-                  })}
-
-                  {/* Inicios de Tareas (Elemento propio en el calendario) */}
-                  {dayTareasInicio.slice(0, 3).map(t => {
-                    const arrastrable = puedeArrastrarTarea(t);
-                    const editable = puedeEditarTarea(t);
-                    return (
-                      <div
-                        key={`t-ini-${t.id}`}
-                        draggable={arrastrable}
-                        onDragStart={(e) => arrastrable && handleDragStart(e, {
-                          tipo: 'tarea_inicio',
-                          id: t.id,
-                          titulo: `Inicio: ${t.titulo}`,
-                          fechaOrigen: dateKey,
-                          raw: t
-                        })}
-                        onDragEnd={handleDragEnd}
-                        onClick={(e) => {
-                          if (editable) {
-                            e.stopPropagation();
-                            navigate(`/tareas/${t.id}/editar`);
-                          }
-                        }}
-                        className={`calendar-event-item px-2 py-1 bg-sky-100 text-sky-950 rounded font-semibold flex items-start gap-1.5 border border-sky-300 transition-all select-none shadow-2xs whitespace-normal break-words ${
-                          arrastrable ? 'cursor-grab active:cursor-grabbing hover:bg-sky-200' : 'cursor-pointer'
-                        }`}
-                        title={`🚀 Inicio de Tarea: ${t.titulo} (${t.proyecto_nombre || ''}) ${arrastrable ? '- Arrastre para mover fecha de inicio' : '- Fecha fijada por responsable'}`}
-                      >
-                        <span className="shrink-0 mt-0.5 leading-none">🚀</span>
-                        <span className="whitespace-normal break-words leading-tight">Inicio: {t.titulo}</span>
-                      </div>
-                    );
-                  })}
-
-                  {/* Entregas de Tareas (Fecha Límite) */}
-                  {dayTareasFin.slice(0, 3).map(t => {
-                    const arrastrable = puedeArrastrarTarea(t);
-                    const editable = puedeEditarTarea(t);
-                    return (
-                      <div
-                        key={`t-fin-${t.id}`}
-                        draggable={arrastrable}
-                        onDragStart={(e) => arrastrable && handleDragStart(e, {
-                          tipo: 'tarea_limite',
-                          id: t.id,
-                          titulo: `Entrega: ${t.titulo}`,
-                          fechaOrigen: dateKey,
-                          raw: t
-                        })}
-                        onDragEnd={handleDragEnd}
-                        onClick={(e) => {
-                          if (editable) {
-                            e.stopPropagation();
-                            navigate(`/tareas/${t.id}/editar`);
-                          }
-                        }}
-                        className={`calendar-event-item px-2 py-1 bg-amber-100 text-amber-950 rounded font-medium flex items-start gap-1.5 border border-amber-300 transition-all select-none shadow-2xs whitespace-normal break-words ${
-                          arrastrable ? 'cursor-grab active:cursor-grabbing hover:bg-amber-200' : 'cursor-pointer'
-                        }`}
-                        title={`🏁 Entrega / Límite: ${t.titulo} (${t.proyecto_nombre || ''}) ${arrastrable ? '- Arrastre para mover fecha límite' : '- Fecha límite fijada por responsable'}`}
-                      >
-                        <CheckSquare className="w-3.5 h-3.5 text-amber-700 shrink-0 mt-0.5" />
-                        <span className="whitespace-normal break-words leading-tight">Entrega: {t.titulo}</span>
-                      </div>
-                    );
-                  })}
-
-                  {/* Financiación y Cobros */}
-                  {isManagerOrHR && dayFinanzas.slice(0, 3).map(fin => {
-                    const montoFormat = fin.pagoEnDolares && fin.montoUsd
-                      ? `${fin.montoUsd} USD`
-                      : `${Number(fin.monto).toLocaleString('es-AR', { minimumFractionDigits: 0 })} ${fin.moneda}`;
-                    const esDrag = puedeArrastrarCuota(fin);
-                    return (
-                      <div
-                        key={`fin-${fin.id}`}
-                        draggable={esDrag}
-                        onDragStart={(e) => esDrag && handleDragStart(e, {
-                          tipo: 'cuota',
-                          id: fin.id,
-                          titulo: fin.titulo,
-                          fechaOrigen: dateKey,
-                          raw: fin
-                        })}
-                        onDragEnd={handleDragEnd}
-                        className={`calendar-event-item px-2 py-1 bg-emerald-100 text-emerald-950 rounded font-medium flex items-start gap-1.5 border border-emerald-200 transition-all select-none shadow-2xs whitespace-normal break-words ${
-                          esDrag ? 'cursor-grab active:cursor-grabbing hover:bg-emerald-200' : ''
-                        }`}
-                        title={`Financiación: ${fin.titulo} (${montoFormat}) - ${fin.proyectoNombre || ''} ${esDrag ? '(Arrastre para reprogramar cobro)' : ''}`}
-                      >
-                        <DollarSign className="w-3.5 h-3.5 text-emerald-700 shrink-0 mt-0.5" />
-                        <span className="whitespace-normal break-words leading-tight font-semibold">{fin.titulo}</span>
-                      </div>
-                    );
-                  })}
-
-                  {/* Recordatorios */}
-                  {dayRecs.slice(0, 2).map(rec => {
-                    const arrastrable = puedeArrastrarRecordatorio(rec);
-                    return (
-                      <div
-                        key={`rec-${rec.id}`}
-                        draggable={arrastrable}
-                        onDragStart={(e) => arrastrable && handleDragStart(e, {
-                          tipo: 'recordatorio',
-                          id: rec.id!,
-                          titulo: rec.titulo,
-                          fechaOrigen: dateKey,
-                          raw: rec
-                        })}
-                        onDragEnd={handleDragEnd}
-                        className={`calendar-event-item px-2 py-1 rounded font-medium flex items-start gap-1.5 border transition-all select-none shadow-2xs whitespace-normal break-words ${
-                          arrastrable ? 'cursor-grab active:cursor-grabbing hover:bg-purple-200' : 'cursor-pointer'
-                        } ${
-                          rec.completado
-                            ? 'bg-gray-100 text-gray-500 line-through border-gray-200'
-                            : 'bg-purple-100 text-purple-950 border-purple-200'
-                        }`}
-                        title={`Recordatorio: ${rec.titulo} ${arrastrable ? '(Arrastre para mover de fecha)' : ''}`}
-                      >
-                        <span className="w-2 h-2 rounded-full bg-purple-600 shrink-0 mt-1"></span>
-                        <span className="whitespace-normal break-words leading-tight">{rec.hora ? `${rec.hora} ` : ''}{rec.titulo}</span>
-                      </div>
-                    );
-                  })}
+                  {bloquesOrdenados.map(b => b.render())}
 
                   {/* More items indicator */}
                   {totalItems > 4 && (

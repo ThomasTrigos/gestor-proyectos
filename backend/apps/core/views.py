@@ -1,4 +1,5 @@
 import os
+from django.conf import settings
 from rest_framework import viewsets, status
 from rest_framework.decorators import api_view, permission_classes, action
 from rest_framework.exceptions import PermissionDenied
@@ -285,7 +286,7 @@ def calendario_eventos(request):
             proyecto__eliminado=False,
             proyecto__empresa__eliminado=False,
         ).order_by('-created_at')
-        personal_qs = Personal.objects.filter(activo=True).order_by('nombre', 'apellido')
+        personal_qs = Personal.objects.select_related('user').filter(activo=True).order_by('nombre', 'apellido')
         financiaciones_data = FinanciacionSerializer(financiaciones_qs, many=True, context={'request': request}).data
         personal_data = PersonalListSerializer(personal_qs, many=True, context={'request': request}).data
     else:
@@ -471,18 +472,33 @@ def metricas_resumen_general(request):
 
 
 PUERTOS_SMTP_PERMITIDOS = {25, 465, 587, 2525}
+PROVEEDORES_HTTP_API = {'BREVO_API', 'RESEND'}
+HOSTS_HTTP_API_PERMITIDOS = {
+    'BREVO_API': 'api.brevo.com',
+    'RESEND': 'api.resend.com',
+}
 
 
 def validar_destino_smtp_seguro(host: str, port: int):
+    return validar_destino_email_seguro(host, port, proveedor='OTRO')
+
+
+def validar_destino_email_seguro(host: str, port: int, proveedor: str = 'OTRO'):
     """
     Previene ataques SSRF y escaneo de puertos internos validando que el puerto
-    corresponda a SMTP estándar y que el host resuelva únicamente a IPs públicas globales.
+    corresponda a SMTP estándar (o 443 exclusivamente para hosts oficiales de API HTTP)
+    y que el host resuelva únicamente a IPs públicas globales.
     """
     import socket
     import ipaddress
     from django.conf import settings
 
+    prov_norm = (proveedor or '').strip().upper()
     host_limpio = (host or '').strip()
+    if prov_norm in PROVEEDORES_HTTP_API:
+        host_limpio = HOSTS_HTTP_API_PERMITIDOS[prov_norm]
+        return host_limpio, 443
+
     if not host_limpio:
         raise ValueError("El servidor SMTP (host) es obligatorio.")
 
@@ -542,7 +558,19 @@ class ConfiguracionEmailViewSet(viewsets.ModelViewSet):
     def activa(self, request):
         config = ConfiguracionEmail.objects.filter(activo=True).first()
         if not config:
-            return Response({'activo': False, 'mensaje': 'No hay configuración de correo activa'}, status=200)
+            tiene_env = bool(
+                os.getenv('BREVO_API_KEY', '').strip()
+                or os.getenv('RESEND_API_KEY', '').strip()
+                or (os.getenv('EMAIL_HOST_USER', '').strip() and os.getenv('EMAIL_HOST_PASSWORD', '').strip())
+            )
+            return Response(
+                {
+                    'activo': False,
+                    'tiene_env_respaldo': tiene_env,
+                    'mensaje': 'No hay configuración de correo guardada en esta base de datos.'
+                },
+                status=200
+            )
         serializer = self.get_serializer(config)
         return Response(serializer.data)
 
@@ -555,26 +583,29 @@ class ConfiguracionEmailViewSet(viewsets.ModelViewSet):
             if not email_destino:
                 return Response({'error': 'Debe especificar el campo email_destino'}, status=400)
 
-        password_plano = request.data.get('password')
-        host = request.data.get('host')
-        usuario = request.data.get('usuario')
+        proveedor = (request.data.get('proveedor') or '').strip().upper() or 'GMAIL'
+        password_plano = (request.data.get('password') or '').strip()
+        host = (request.data.get('host') or '').strip()
+        usuario = (request.data.get('usuario') or '').strip()
+        es_http_api = proveedor in PROVEEDORES_HTTP_API
 
         config_a_probar = None
-        if host and usuario and password_plano:
+        if password_plano and (es_http_api or (host and usuario)):
             try:
-                host_seguro, puerto_seguro = validar_destino_smtp_seguro(host, request.data.get('port', 587))
+                host_seguro, puerto_seguro = validar_destino_email_seguro(
+                    host, request.data.get('port', 443 if es_http_api else 587), proveedor=proveedor
+                )
             except ValueError as ve:
                 return Response({'ok': False, 'error': str(ve)}, status=400)
 
-            # Probar credenciales al vuelo sin necesidad de haber guardado previamente
             config_a_probar = ConfiguracionEmail(
-                proveedor=request.data.get('proveedor', 'GMAIL'),
+                proveedor=proveedor,
                 host=host_seguro,
                 port=puerto_seguro,
-                usuario=usuario,
-                use_tls=bool(request.data.get('use_tls', True)),
-                use_ssl=bool(request.data.get('use_ssl', False)),
-                remitente_default=request.data.get('remitente_default', usuario),
+                usuario=usuario or ('api-key' if es_http_api else ''),
+                use_tls=True if es_http_api else bool(request.data.get('use_tls', True)),
+                use_ssl=False if es_http_api else bool(request.data.get('use_ssl', False)),
+                remitente_default=request.data.get('remitente_default') or usuario or getattr(settings, 'DEFAULT_FROM_EMAIL', 'noreply@gestorproyectos.com'),
             )
             config_a_probar.set_password(password_plano)
         else:
@@ -586,28 +617,49 @@ class ConfiguracionEmailViewSet(viewsets.ModelViewSet):
 
             if config_a_probar:
                 try:
-                    validar_destino_smtp_seguro(config_a_probar.host, config_a_probar.port)
+                    validar_destino_email_seguro(
+                        config_a_probar.host,
+                        config_a_probar.port,
+                        proveedor=config_a_probar.proveedor,
+                    )
                 except ValueError as ve:
                     return Response({'ok': False, 'error': str(ve)}, status=400)
+
+        from .services.email_service import enviar_email_prueba, obtener_config_entorno_respaldo
+        if not config_a_probar:
+            config_a_probar = obtener_config_entorno_respaldo()
 
         if not config_a_probar:
             return Response({
                 'ok': False,
-                'error': 'No se proporcionaron credenciales completas ni existe una configuración SMTP activa en base de datos.'
+                'error': (
+                    'No existe una configuración de correo activa en la base de datos actual ni ingresaste una clave/API Key. '
+                    'Completa el formulario (recomendado: Brevo API HTTP v3) y pulsa "Guardar Configuración".'
+                )
             }, status=400)
 
-        from .services.email_service import enviar_email_prueba
         try:
             enviar_email_prueba(destinatario=email_destino, config=config_a_probar)
             return Response({
                 'ok': True,
                 'mensaje': f'¡Correo de prueba enviado exitosamente a {email_destino}!'
             })
-        except Exception:
-            return Response({
-                'ok': False,
-                'error': 'No fue posible establecer conexión o autenticar con el servidor SMTP. Verifique el host, puerto y credenciales.'
-            }, status=400)
+        except ValueError as ve:
+            return Response({'ok': False, 'error': str(ve)}, status=400)
+        except Exception as exc:
+            err_txt = str(exc)
+            lower = err_txt.lower()
+            if 'timed out' in lower or 'unreachable' in lower or 'connection refused' in lower:
+                msg = (
+                    f'El servidor de correo ({config_a_probar.host}:{config_a_probar.port}) no respondió o está bloqueado por red '
+                    '(el plan gratuito de Render suele bloquear puertos SMTP 587/465). '
+                    'Cambia el proveedor a "Brevo API HTTP v3 (Puerto 443)" o "Resend API HTTP".'
+                )
+            elif 'authentication' in lower or '535' in lower or '401' in lower:
+                msg = 'Credenciales o API Key rechazadas por el proveedor de correo. Verifica tu clave y el correo remitente autorizado.'
+            else:
+                msg = f'No se pudo enviar el correo: {err_txt[:220]}'
+            return Response({'ok': False, 'error': msg}, status=400)
 
 
 class ConfiguracionIAViewSet(viewsets.ModelViewSet):

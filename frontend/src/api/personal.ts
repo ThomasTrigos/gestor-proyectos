@@ -10,7 +10,7 @@ export const personalApi = {
     const { data } = await client.get<Personal>(`/personal/${id}/`);
     return data;
   },
-  create: async (personal: Partial<Personal>) => {
+  create: async (personal: Partial<Personal> & { username?: string; password_temporal?: string; enviar_email_credenciales?: boolean }) => {
     const { data } = await client.post<Personal>('/personal/', personal);
     return data;
   },
@@ -30,7 +30,18 @@ export const personalApi = {
     return data;
   },
   cambiarPassword: async (datos: { password_actual: string; password_nuevo: string; password_confirm: string }) => {
-    const { data } = await client.post<{ ok: boolean; mensaje: string }>('/personal/cambiar_password/', datos);
+    const { data } = await client.post<{ ok: boolean; mensaje: string; debe_cambiar_password?: boolean; access?: string; refresh?: string }>('/personal/cambiar_password/', datos);
+    return data;
+  },
+  generarClaveTemporal: async (id: string, datos?: { username?: string; password_temporal?: string; enviar_email?: boolean }) => {
+    const { data } = await client.post<{
+      ok: boolean;
+      username: string;
+      password_temporal: string;
+      debe_cambiar_password: boolean;
+      email_enviado: boolean;
+      email_error?: string | null;
+    }>(`/personal/${id}/generar-clave-temporal/`, datos || {});
     return data;
   },
 };

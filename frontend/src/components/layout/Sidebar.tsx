@@ -45,9 +45,6 @@ export const Sidebar = () => {
       prefetchGet(['calendario-eventos', user.id], '/calendario/eventos/');
     } else if (route === 'proyectos') {
       prefetchGet(['proyectos', 'activos'], '/proyectos/');
-      if (isManagerOrHR) {
-        prefetchGet(['metricas-financieras-proyectos'], '/metricas/resumen-financiero/');
-      }
     } else if (route === 'tareas') {
       prefetchGet(['tareas', isManagerOrHR ? 'all' : 'pendientes'], isManagerOrHR ? '/tareas/' : '/tareas/?solo_pendientes=true');
       prefetchGet(['proyectos', 'activos'], '/proyectos/');

@@ -9,7 +9,7 @@ class Empresa(models.Model):
     direccion = models.TextField()
     telefono = models.CharField(max_length=50)
     email = models.EmailField()
-    sitio_web = models.URLField(null=True, blank=True)
+    sitio_web = models.CharField(max_length=255, null=True, blank=True)
     notas = models.TextField(null=True, blank=True)
     eliminado = models.BooleanField(default=False, db_index=True)
     fecha_eliminacion = models.DateTimeField(null=True, blank=True)

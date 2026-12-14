@@ -129,6 +129,7 @@ export interface AuthUser {
   telefono?: string;
   cargo?: string;
   username?: string;
+  debe_cambiar_password?: boolean;
 }
 
 export interface LoginRequest {
@@ -173,6 +174,9 @@ export interface ContactoEmpresa {
 
 export interface Personal {
   id: string;
+  user?: number | null;
+  username?: string | null;
+  tiene_usuario?: boolean;
   nombre: string;
   apellido: string;
   email: string;
@@ -181,9 +185,17 @@ export interface Personal {
   rol: RolPersonal;
   token_confirmacion?: string;
   activo: boolean;
-  fecha_ingreso: string;
+  debe_cambiar_password?: boolean;
+  fecha_ingreso?: string | null;
   created_at: string;
   updated_at: string;
+  credenciales_iniciales?: {
+    username: string;
+    password_temporal: string;
+    debe_cambiar_password: boolean;
+    email_enviado: boolean;
+    email_error?: string | null;
+  };
 }
 
 export interface Proyecto {
@@ -428,12 +440,12 @@ export const ESTADO_PROYECTO_LABELS: Record<EstadoProyectoEnum, string> = {
 };
 
 export const ESTADO_PROYECTO_COLORS: Record<EstadoProyectoEnum, string> = {
-  [EstadoProyectoEnum.OPORTUNIDAD]: 'bg-blue-100 text-blue-800',
-  [EstadoProyectoEnum.TRABAJANDO]: 'bg-green-100 text-green-800',
-  [EstadoProyectoEnum.PAUSADO]: 'bg-yellow-100 text-yellow-800',
+  [EstadoProyectoEnum.OPORTUNIDAD]: 'bg-yellow-100 text-yellow-800',
+  [EstadoProyectoEnum.TRABAJANDO]: 'bg-blue-100 text-blue-800',
+  [EstadoProyectoEnum.PAUSADO]: 'bg-orange-100 text-orange-800',
   [EstadoProyectoEnum.SEGUIMIENTO]: 'bg-purple-100 text-purple-800',
   [EstadoProyectoEnum.CONCRETADO]: 'bg-emerald-100 text-emerald-800',
-  [EstadoProyectoEnum.CAIDO]: 'bg-red-100 text-red-800',
+  [EstadoProyectoEnum.CAIDO]: 'bg-rose-100 text-rose-800',
 };
 
 export const PRIORIDAD_LABELS: Record<PrioridadTarea, string> = {
@@ -482,7 +494,7 @@ export const TIPO_REUNION_LABELS: Record<TipoReunion, string> = {
 
 export interface ConfiguracionEmail {
   id?: string;
-  proveedor: 'GMAIL' | 'OUTLOOK' | 'SENDGRID' | 'BREVO' | 'MAILJET' | 'OTRO';
+  proveedor: 'BREVO_API' | 'RESEND' | 'GMAIL' | 'OUTLOOK' | 'SENDGRID' | 'BREVO' | 'MAILJET' | 'OTRO';
   host: string;
   port: number;
   usuario: string;
@@ -528,6 +540,9 @@ export interface Invitacion {
   horas_restantes: number;
   created_at: string;
   updated_at?: string;
+  email_enviado?: boolean;
+  email_error?: string | null;
+  url_activacion?: string;
 }
 
 export interface ColumnaKanban {

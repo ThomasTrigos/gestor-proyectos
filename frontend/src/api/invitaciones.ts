@@ -12,7 +12,7 @@ export const invitacionesApi = {
     return response.data;
   },
 
-  reenviar: async (id: string): Promise<{ ok: boolean; mensaje: string }> => {
+  reenviar: async (id: string): Promise<{ ok: boolean; mensaje: string; email_enviado?: boolean; email_error?: string | null; url_activacion?: string }> => {
     const response = await client.post(`/invitaciones/${id}/reenviar/`);
     return response.data;
   },

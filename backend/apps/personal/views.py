@@ -19,7 +19,11 @@ from .serializers import (
     InvitacionSerializer, CompletarRegistroSerializer
 )
 from apps.personal.permissions import EsRRHH, EsRRHHoGerente
-from apps.core.services.email_service import enviar_email_invitacion
+from apps.core.services.email_service import (
+    enviar_email_credenciales_iniciales,
+    enviar_email_invitacion,
+    enviar_email_invitacion_detallado,
+)
 
 
 class LoginView(APIView):
@@ -213,6 +217,7 @@ class LoginView(APIView):
                 'cargo': personal.cargo or '',
                 'rol': personal.rol,
                 'username': user.username,
+                'debe_cambiar_password': bool(personal.debe_cambiar_password),
             }
         else:
             rol = 'RRHH' if (user.is_staff or user.is_superuser) else 'GERENTE'
@@ -225,6 +230,7 @@ class LoginView(APIView):
                 'cargo': 'Directivo',
                 'rol': rol,
                 'username': user.username,
+                'debe_cambiar_password': False,
             }
 
         response = Response({
@@ -294,8 +300,48 @@ class LogoutView(APIView):
         return response
 
 
+def _generar_username_unico(nombre: str, apellido: str, email: str, preferido: str = '') -> str:
+    import re
+    import unicodedata
+
+    def _limpiar(texto: str) -> str:
+        norm = unicodedata.normalize('NFKD', texto or '').encode('ascii', 'ignore').decode('ascii')
+        limpio = re.sub(r'[^a-zA-Z0-9._-]', '', norm.lower().replace(' ', '.'))
+        return limpio.strip('._-')
+
+    base = _limpiar(preferido)
+    if not base and nombre and apellido:
+        base = _limpiar(f"{nombre}.{apellido}")
+    if not base and email:
+        base = _limpiar(email.split('@')[0])
+    if not base:
+        base = 'usuario'
+    base = base[:130]
+
+    candidato = base
+    contador = 1
+    while User.objects.filter(username__iexact=candidato).exists():
+        candidato = f"{base}{contador}"
+        contador += 1
+    return candidato
+
+
+def _generar_clave_temporal() -> str:
+    """Genera una contraseña temporal legible y segura (10 caracteres alfanuméricos sin caracteres confusos)."""
+    import secrets
+    alfabeto = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789'
+    # Garantizar al menos 1 mayúscula, 1 minúscula y 1 dígito para cumplir política de complejidad
+    chars = [
+        secrets.choice('ABCDEFGHJKLMNPQRSTUVWXYZ'),
+        secrets.choice('abcdefghjkmnpqrstuvwxyz'),
+        secrets.choice('23456789'),
+    ] + [secrets.choice(alfabeto) for _ in range(7)]
+    secrets.SystemRandom().shuffle(chars)
+    return ''.join(chars)
+
+
 class PersonalViewSet(viewsets.ModelViewSet):
-    queryset = Personal.objects.all().order_by('-created_at')
+    queryset = Personal.objects.select_related('user').all().order_by('-created_at')
     permission_classes = [EsRRHHoGerente]
     filterset_fields = ['rol', 'activo']
     search_fields = ['nombre', 'apellido', 'email']
@@ -311,6 +357,127 @@ class PersonalViewSet(viewsets.ModelViewSet):
         if self.action in ['list', 'retrieve']:
             return [EsRRHHoGerente()]
         return [EsRRHH()]
+
+    def create(self, request, *args, **kwargs):
+        from django.db import transaction
+
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        validated = dict(serializer.validated_data)
+        username_req = validated.pop('username', '')
+        pwd_req = (validated.pop('password_temporal', '') or '').strip()
+        enviar_email = bool(validated.pop('enviar_email_credenciales', False))
+        if not validated.get('fecha_ingreso'):
+            validated['fecha_ingreso'] = timezone.localdate()
+
+        password_temporal = pwd_req or _generar_clave_temporal()
+
+        with transaction.atomic():
+            username_final = _generar_username_unico(
+                validated.get('nombre', ''),
+                validated.get('apellido', ''),
+                validated.get('email', ''),
+                preferido=username_req,
+            )
+            user = User.objects.create_user(
+                username=username_final,
+                email=validated['email'],
+                first_name=validated.get('nombre', ''),
+                last_name=validated.get('apellido', ''),
+                password=password_temporal,
+                is_active=validated.get('activo', True),
+            )
+            personal = Personal.objects.create(
+                user=user,
+                debe_cambiar_password=True,
+                **validated,
+            )
+
+        email_enviado = False
+        email_error = None
+        if enviar_email:
+            email_enviado, email_error = enviar_email_credenciales_iniciales(
+                personal,
+                username=username_final,
+                password_temporal=password_temporal,
+                request=request,
+            )
+
+        data = dict(PersonalSerializer(personal, context={'request': request}).data)
+        data['credenciales_iniciales'] = {
+            'username': username_final,
+            'password_temporal': password_temporal,
+            'debe_cambiar_password': True,
+            'email_enviado': email_enviado,
+            'email_error': email_error,
+        }
+        headers = self.get_success_headers(data)
+        return Response(data, status=status.HTTP_201_CREATED, headers=headers)
+
+    @action(detail=True, methods=['post'], url_path='generar-clave-temporal')
+    def generar_clave_temporal(self, request, pk=None):
+        """
+        Genera o regenera un usuario y contraseña temporal de un solo uso para un miembro existente,
+        obligándolo a cambiarla en su próximo inicio de sesión.
+        """
+        from django.db import transaction
+
+        personal = self.get_object()
+        pwd_req = (request.data.get('password_temporal') or '').strip()
+        if pwd_req and len(pwd_req) < 6:
+            return Response(
+                {'error': 'La contraseña temporal manual debe tener al menos 6 caracteres.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        password_temporal = pwd_req or _generar_clave_temporal()
+        enviar_email = bool(request.data.get('enviar_email', False))
+
+        with transaction.atomic():
+            if not personal.user:
+                username_final = _generar_username_unico(
+                    personal.nombre,
+                    personal.apellido,
+                    personal.email,
+                    preferido=request.data.get('username', ''),
+                )
+                user = User.objects.create_user(
+                    username=username_final,
+                    email=personal.email,
+                    first_name=personal.nombre,
+                    last_name=personal.apellido,
+                    password=password_temporal,
+                    is_active=personal.activo,
+                )
+                personal.user = user
+            else:
+                user = personal.user
+                username_final = user.username
+                user.set_password(password_temporal)
+                user.is_active = personal.activo
+                user.save(update_fields=['password', 'is_active'])
+
+            personal.debe_cambiar_password = True
+            personal.save(update_fields=['user', 'debe_cambiar_password'])
+
+        email_enviado = False
+        email_error = None
+        if enviar_email:
+            email_enviado, email_error = enviar_email_credenciales_iniciales(
+                personal,
+                username=username_final,
+                password_temporal=password_temporal,
+                request=request,
+            )
+
+        return Response({
+            'ok': True,
+            'username': username_final,
+            'password_temporal': password_temporal,
+            'debe_cambiar_password': True,
+            'email_enviado': email_enviado,
+            'email_error': email_error,
+        })
 
     @action(detail=False, methods=['post'])
     def cambiar_password(self, request):
@@ -360,6 +527,11 @@ class PersonalViewSet(viewsets.ModelViewSet):
         user.set_password(password_nuevo)
         user.save()
 
+        personal = getattr(user, 'personal', None)
+        if personal and personal.debe_cambiar_password:
+            personal.debe_cambiar_password = False
+            personal.save(update_fields=['debe_cambiar_password'])
+
         # Revocar todos los RefreshTokens previos emitidos para este usuario
         try:
             from rest_framework_simplejwt.token_blacklist.models import OutstandingToken, BlacklistedToken
@@ -368,12 +540,16 @@ class PersonalViewSet(viewsets.ModelViewSet):
         except Exception:
             pass
 
+        # Emitir nuevo par de tokens para que la sesión web continúe sin interrupciones tras el cambio inicial
+        nuevo_refresh = RefreshToken.for_user(user)
+        nuevo_access_str = str(nuevo_refresh.access_token)
+        nuevo_refresh_str = str(nuevo_refresh)
+
         # Registrar evento de seguridad en auditoría
         try:
             import uuid
             from apps.core.models import AuditLog
             from apps.core.middleware import get_current_ip
-            personal = getattr(user, 'personal', None)
             AuditLog.objects.create(
                 tabla='auth_user',
                 registro_id=personal.id if personal else uuid.uuid5(uuid.NAMESPACE_OID, str(user.id)),
@@ -387,10 +563,33 @@ class PersonalViewSet(viewsets.ModelViewSet):
         except Exception:
             pass
 
-        return Response({
+        response = Response({
             'ok': True,
-            'mensaje': 'Tu contraseña ha sido actualizada con éxito. Úsala en tu próximo inicio de sesión.'
+            'debe_cambiar_password': False,
+            'access': nuevo_access_str,
+            'refresh': nuevo_refresh_str,
+            'mensaje': 'Tu contraseña ha sido actualizada con éxito. Ya puedes operar normalmente en el sistema.'
         })
+        is_secure = not settings.DEBUG
+        samesite_policy = 'None' if is_secure else 'Lax'
+        response.set_cookie(
+            'access_token',
+            nuevo_access_str,
+            httponly=True,
+            secure=is_secure,
+            samesite=samesite_policy,
+            max_age=10 * 60
+        )
+        response.set_cookie(
+            'refresh_token',
+            nuevo_refresh_str,
+            httponly=True,
+            secure=is_secure,
+            samesite=samesite_policy,
+            path='/api/auth/',
+            max_age=7 * 24 * 3600
+        )
+        return response
 
     @action(detail=False, methods=['get', 'patch', 'put'])
     def mi_perfil(self, request):
@@ -489,6 +688,18 @@ class InvitacionViewSet(viewsets.ModelViewSet):
     filterset_fields = ['estado', 'rol']
     search_fields = ['email', 'nombre', 'apellido', 'cargo']
 
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        self.perform_create(serializer)
+        headers = self.get_success_headers(serializer.data)
+        data = dict(serializer.data)
+        instancia = serializer.instance
+        data['email_enviado'] = getattr(instancia, '_email_enviado', False)
+        data['email_error'] = getattr(instancia, '_email_error', None)
+        data['url_activacion'] = getattr(instancia, '_url_activacion', '')
+        return Response(data, status=status.HTTP_201_CREATED, headers=headers)
+
     def perform_create(self, serializer):
         user = self.request.user
         personal = getattr(user, 'personal', None)
@@ -500,8 +711,10 @@ class InvitacionViewSet(viewsets.ModelViewSet):
             raise PermissionDenied("Los usuarios de Recursos Humanos solo pueden invitar personal con rol EMPLEADO.")
 
         invitacion = serializer.save(creado_por=personal)
-        # Despachar correo de invitación con detección del host emisor
-        enviar_email_invitacion(invitacion, request=self.request)
+        enviado, error_msg, url_act = enviar_email_invitacion_detallado(invitacion, request=self.request)
+        invitacion._email_enviado = enviado
+        invitacion._email_error = error_msg
+        invitacion._url_activacion = url_act
 
     @action(detail=True, methods=['post'])
     def reenviar(self, request, pk=None):
@@ -514,8 +727,18 @@ class InvitacionViewSet(viewsets.ModelViewSet):
         invitacion.estado = 'PENDIENTE'
         invitacion.save(update_fields=['fecha_expiracion', 'estado'])
 
-        enviar_email_invitacion(invitacion, request=request)
-        return Response({'ok': True, 'mensaje': f'Invitación reenviada exitosamente a {invitacion.email}. Vence en 48 horas.'})
+        enviado, error_msg, url_act = enviar_email_invitacion_detallado(invitacion, request=request)
+        return Response({
+            'ok': True,
+            'email_enviado': enviado,
+            'email_error': error_msg,
+            'url_activacion': url_act,
+            'mensaje': (
+                f'Invitación reenviada exitosamente a {invitacion.email}. Vence en 48 horas.'
+                if enviado
+                else f'Se renovó la invitación por 48 horas, pero falló el envío por correo: {error_msg or "Sin configuración SMTP/API activa"}. Puedes copiar el enlace de activación manualmente.'
+            )
+        })
 
     @action(detail=True, methods=['post'])
     def revocar(self, request, pk=None):

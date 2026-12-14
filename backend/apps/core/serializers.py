@@ -151,6 +151,9 @@ class RecordatorioSerializer(serializers.ModelSerializer):
 class ConfiguracionEmailSerializer(serializers.ModelSerializer):
     password = serializers.CharField(write_only=True, required=False, allow_blank=True)
     tiene_password = serializers.SerializerMethodField()
+    host = serializers.CharField(required=False, allow_blank=True)
+    port = serializers.IntegerField(required=False, default=587)
+    usuario = serializers.CharField(required=False, allow_blank=True)
 
     class Meta:
         model = ConfiguracionEmail
@@ -165,11 +168,25 @@ class ConfiguracionEmailSerializer(serializers.ModelSerializer):
         return bool(obj.password_cifrado)
 
     def validate(self, attrs):
-        from .views import validar_destino_smtp_seguro
-        host = attrs.get('host', getattr(self.instance, 'host', 'smtp.gmail.com'))
-        port = attrs.get('port', getattr(self.instance, 'port', 587))
+        from .views import validar_destino_email_seguro
+        proveedor = attrs.get('proveedor', getattr(self.instance, 'proveedor', 'BREVO_API'))
+        host = attrs.get('host', getattr(self.instance, 'host', ''))
+        port = attrs.get('port', getattr(self.instance, 'port', 443 if proveedor in ('BREVO_API', 'RESEND') else 587))
+        if proveedor == 'BREVO_API':
+            host = host or 'api.brevo.com'
+            port = 443
+            attrs['use_tls'] = True
+            attrs['use_ssl'] = False
+            attrs['usuario'] = attrs.get('usuario', getattr(self.instance, 'usuario', '')) or 'api-key'
+        elif proveedor == 'RESEND':
+            host = host or 'api.resend.com'
+            port = 443
+            attrs['use_tls'] = True
+            attrs['use_ssl'] = False
+            attrs['usuario'] = attrs.get('usuario', getattr(self.instance, 'usuario', '')) or 'resend'
+
         try:
-            host_seguro, puerto_seguro = validar_destino_smtp_seguro(host, port)
+            host_seguro, puerto_seguro = validar_destino_email_seguro(host, port, proveedor=proveedor)
             attrs['host'] = host_seguro
             attrs['port'] = puerto_seguro
         except ValueError as ve:

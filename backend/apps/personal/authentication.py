@@ -1,5 +1,5 @@
 from rest_framework.authentication import BaseAuthentication
-from rest_framework.exceptions import AuthenticationFailed
+from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework_simplejwt.exceptions import InvalidToken
 from rest_framework_simplejwt.settings import api_settings
@@ -54,6 +54,23 @@ class CookieJWTAuthentication(JWTAuthentication):
         personal = getattr(user, 'personal', None)
         if personal is not None and not personal.activo:
             raise AuthenticationFailed('La cuenta del personal se encuentra desactivada.', code='user_inactive')
+
+        # Si el miembro tiene una contraseña temporal pendiente de cambio en primer ingreso,
+        # solo puede invocar el cambio de contraseña, consulta de perfil o cierre de sesión.
+        if personal is not None and getattr(personal, 'debe_cambiar_password', False):
+            path_norm = (request.path or '').rstrip('/')
+            rutas_permitidas = (
+                '/api/personal/cambiar_password',
+                '/api/personal/mi_perfil',
+                '/api/auth/logout',
+                '/api/token/refresh',
+            )
+            if not any(path_norm == ruta for ruta in rutas_permitidas):
+                raise PermissionDenied({
+                    'error': 'Por seguridad debes cambiar tu contraseña temporal de un solo uso antes de operar en el sistema.',
+                    'detail': 'Por seguridad debes cambiar tu contraseña temporal de un solo uso antes de operar en el sistema.',
+                    'code': 'password_change_required',
+                })
 
         return user, validated_token
 

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { empresasApi } from '../../api/empresas';
+import { invalidateAppCaches } from '../../api/queryClient';
 import { ContactoEmpresa, Empresa } from '../../types';
 import Button from '../../components/ui/Button';
 import Input from '../../components/ui/Input';
@@ -100,11 +101,20 @@ export default function EmpresaFormPage() {
 
     setSaving(true);
     try {
-      if (isEditing) {
-        await empresasApi.update(id!, formData);
-      } else {
-        await empresasApi.create(formData);
+      const sitioLimpio = (formData.sitio_web || '').trim();
+      const payload: Partial<Empresa> = {
+        ...formData,
+        sitio_web: sitioLimpio || undefined,
+      };
+      if (!sitioLimpio) {
+        (payload as any).sitio_web = null;
       }
+      if (isEditing) {
+        await empresasApi.update(id!, payload);
+      } else {
+        await empresasApi.create(payload);
+      }
+      invalidateAppCaches(['empresas', 'proyectos']);
       navigate('/empresas');
     } catch (error: any) {
       console.error('Error saving empresa', error);
@@ -157,8 +167,14 @@ export default function EmpresaFormPage() {
             <FormField label="Email General">
               <Input name="email" type="email" value={formData.email || ''} onChange={handleChange} required />
             </FormField>
-            <FormField label="Sitio Web">
-              <Input name="sitio_web" value={formData.sitio_web || ''} onChange={handleChange} />
+            <FormField label="Sitio Web (Opcional)">
+              <Input
+                type="text"
+                name="sitio_web"
+                value={formData.sitio_web || ''}
+                onChange={handleChange}
+                placeholder="Opcional (ej: https://empresa.com)"
+              />
             </FormField>
           </div>
           <div className="mt-4">

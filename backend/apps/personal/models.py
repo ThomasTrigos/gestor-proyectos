@@ -21,7 +21,8 @@ class Personal(models.Model):
     rol = models.CharField(max_length=20, choices=ROLES)
     token_confirmacion = models.UUIDField(default=uuid.uuid4, unique=True)
     activo = models.BooleanField(default=True)
-    fecha_ingreso = models.DateField()
+    debe_cambiar_password = models.BooleanField(default=False)
+    fecha_ingreso = models.DateField(default=timezone.localdate, null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

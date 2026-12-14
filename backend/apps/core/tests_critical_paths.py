@@ -1200,5 +1200,125 @@ class PerimeterSecurityGeoIPAndFail2BanTests(TestCase):
         self.assertEqual(res_unblock_all.data['desbloqueados'], 1)
 
 
+# ==============================================================================
+# CAMINO CRÍTICO 10: PERSONAL SIN FECHA + CLAVE TEMPORAL, EMPRESAS Y CORREO API
+# ==============================================================================
+class OnboardingEmpresaYCorreoTests(BaseCriticalPathTestCase):
+    def test_alta_directa_personal_sin_fecha_crea_usuario_temporal_y_exige_cambio_primer_login(self):
+        """Registrar personal sin fecha_ingreso genera usuario + clave temporal y bloquea el sistema hasta cambiarla."""
+        self.client.force_authenticate(user=self.user_rrhh)
+        res_create = self.client.post('/api/personal/', {
+            'nombre': 'Sofía',
+            'apellido': 'Pérez',
+            'email': 'sofia.perez@empresa.com',
+            'cargo': 'QA Automation',
+            'rol': 'EMPLEADO',
+            'activo': True,
+        }, format='json')
+        self.assertEqual(res_create.status_code, 201)
+        self.assertIsNotNone(res_create.data.get('fecha_ingreso'))
+        creds = res_create.data.get('credenciales_iniciales')
+        self.assertIsNotNone(creds)
+        self.assertTrue(creds['debe_cambiar_password'])
+        username_gen = creds['username']
+        pwd_temp = creds['password_temporal']
+        self.assertTrue(len(pwd_temp) >= 8)
+
+        # Primer login con contraseña temporal -> debe_cambiar_password=True
+        self.client.force_authenticate(user=None)
+        res_login = self.client.post('/api/auth/login/', {
+            'identificador': username_gen,
+            'password': pwd_temp,
+        })
+        self.assertEqual(res_login.status_code, 200)
+        self.assertTrue(res_login.data['user']['debe_cambiar_password'])
+        access_tmp = res_login.data['access']
+
+        # Intentar operar en proyectos antes de cambiar la contraseña temporal -> 403 password_change_required
+        api_nuevo = APIClient()
+        api_nuevo.credentials(HTTP_AUTHORIZATION=f'Bearer {access_tmp}')
+        res_bloqueado = api_nuevo.get('/api/proyectos/')
+        self.assertEqual(res_bloqueado.status_code, 403)
+        self.assertEqual(res_bloqueado.data.get('code'), 'password_change_required')
+
+        # Cambiar contraseña temporal por definitiva
+        res_cambio = api_nuevo.post('/api/personal/cambiar_password/', {
+            'password_actual': pwd_temp,
+            'password_nuevo': 'MiClaveDefinitiva2026!',
+            'password_confirm': 'MiClaveDefinitiva2026!',
+        })
+        self.assertEqual(res_cambio.status_code, 200)
+        self.assertFalse(res_cambio.data.get('debe_cambiar_password'))
+
+        # Tras cambiar contraseña, puede operar normalmente con su nuevo access token
+        api_nuevo.credentials(HTTP_AUTHORIZATION=f"Bearer {res_cambio.data['access']}")
+        self.assertEqual(api_nuevo.get('/api/proyectos/').status_code, 200)
+
+    def test_empresa_permite_guardar_sin_sitio_web_o_texto_libre(self):
+        """Nueva empresa no exige sitio_web ni rechaza formatos sin https://."""
+        self.client.force_authenticate(user=self.user_rrhh)
+        for idx, val_web in enumerate(['', None, '   ', 'www.cliente-sin-protocolo.com.ar']):
+            res = self.client.post('/api/empresas/', {
+                'razon_social': f'Empresa Sin Web {idx} SA',
+                'nombre_comercial': f'SinWeb{idx}',
+                'cuit': f'30-8899001{idx}-5',
+                'direccion': 'Av. Mayo 500',
+                'telefono': '1144556677',
+                'email': f'contacto{idx}@sinweb.com',
+                'sitio_web': val_web,
+                'contactos': [{
+                    'nombre': 'Ana Contacto',
+                    'cargo': 'CEO',
+                    'telefono': '1144556677',
+                    'email': f'ana{idx}@sinweb.com',
+                    'es_principal': True,
+                }],
+            }, format='json')
+            self.assertEqual(res.status_code, 201, f'Falló con sitio_web={val_web!r}: {res.data}')
+
+    def test_correo_brevo_api_http_y_diagnostico_invitacion(self):
+        """Brevo API HTTP v3 envía vía HTTPS 443 y Invitacion reporta url_activacion y error si no hay config."""
+        from unittest.mock import MagicMock, patch
+
+        self.client.force_authenticate(user=self.user_rrhh)
+
+        # 1. Guardar configuración BREVO_API (sin puerto SMTP bloqueable)
+        res_cfg = self.client.post('/api/configuracion-email/', {
+            'proveedor': 'BREVO_API',
+            'password': 'xkeysib-demo-test-key-123456',
+            'remitente_default': 'Gestor de Proyectos <remitente@empresa.com>',
+            'activo': True,
+        }, format='json')
+        self.assertEqual(res_cfg.status_code, 201)
+        self.assertEqual(res_cfg.data['host'], 'api.brevo.com')
+        self.assertEqual(res_cfg.data['port'], 443)
+
+        # 2. Probar envío HTTP mockeando urllib.request.urlopen -> 200 OK
+        mock_resp = MagicMock()
+        mock_resp.status = 201
+        mock_resp.__enter__.return_value = mock_resp
+        with patch('apps.core.services.email_service.urllib.request.urlopen', return_value=mock_resp) as mock_url:
+            res_test = self.client.post('/api/configuracion-email/probar/', {
+                'email_destino': 'destino.real@gmail.com',
+            }, format='json')
+            self.assertEqual(res_test.status_code, 200)
+            self.assertTrue(res_test.data['ok'])
+            self.assertTrue(mock_url.called)
+
+        # 3. Invitación devuelve url_activacion y estado real del envío
+        with patch('apps.core.services.email_service.urllib.request.urlopen', return_value=mock_resp):
+            res_inv = self.client.post('/api/invitaciones/', {
+                'nombre': 'Marcos',
+                'apellido': 'Invitado',
+                'email': 'marcos.invitado@gmail.com',
+                'cargo': 'Dev',
+                'rol': 'EMPLEADO',
+            }, format='json')
+            self.assertEqual(res_inv.status_code, 201)
+            self.assertTrue(res_inv.data['email_enviado'])
+            self.assertIn('/activar-cuenta?token=', res_inv.data['url_activacion'])
+
+
+
 
 

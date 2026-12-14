@@ -325,6 +325,10 @@ def _enviar_correo_unificado(
 
 def enviar_email_tarea(tarea, ics_content=None):
     import uuid
+    if not tarea.asignado_a or not getattr(tarea.asignado_a, 'email', None):
+        logger.warning(f"No se pudo enviar email de tarea '{tarea.titulo}': profesional sin correo.")
+        return False
+
     asunto = f"Nueva tarea asignada: {tarea.titulo}"
     if not getattr(tarea, 'token_confirmacion', None):
         tarea.token_confirmacion = uuid.uuid4()
@@ -333,11 +337,20 @@ def enviar_email_tarea(tarea, ics_content=None):
     url_confirmacion = f"{settings.FRONTEND_URL}/tareas/{tarea.id}/confirmar?token={token}"
 
     nombre_seguro = escape(tarea.asignado_a.nombre) if tarea.asignado_a else 'Estimado/a'
-    proyecto_seguro = escape(tarea.proyecto.nombre) if tarea.proyecto else '-'
+    proyecto_nombre = tarea.proyecto.nombre if tarea.proyecto else '-'
+    proyecto_seguro = escape(proyecto_nombre)
     titulo_seguro = escape(tarea.titulo)
     descripcion_segura = escape(tarea.descripcion or '')
 
     fecha_inicio_html = f"<p><strong>Fecha de Inicio:</strong> {tarea.fecha_inicio}</p>" if tarea.fecha_inicio else ""
+    cuerpo_texto = (
+        f"Hola {tarea.asignado_a.nombre},\n\n"
+        f"Recibiste una nueva tarea en el proyecto \"{proyecto_nombre}\":\n"
+        f"- Título: {tarea.titulo}\n"
+        f"- Prioridad: {tarea.get_prioridad_display()}\n"
+        f"- Fecha Límite: {tarea.fecha_limite}\n"
+        f"- Confirmar lectura: {url_confirmacion}\n"
+    )
     mensaje_html = f"""
     <h2>Hola {nombre_seguro},</h2>
     <p>Se te ha asignado una nueva tarea en el proyecto <strong>{proyecto_seguro}</strong>.</p>
@@ -349,13 +362,16 @@ def enviar_email_tarea(tarea, ics_content=None):
     <br>
     <a href="{url_confirmacion}" style="padding:10px 15px; background-color:#28a745; color:white; text-decoration:none; border-radius:5px;">Confirmar Lectura</a>
     """
-    _enviar_correo_unificado(
-        destinatarios=[tarea.asignado_a.email] if tarea.asignado_a else [],
+    ok, err = _enviar_correo_unificado(
+        destinatarios=[tarea.asignado_a.email],
         asunto=asunto,
-        cuerpo_texto="Por favor, visualice este email en un cliente que soporte HTML.",
+        cuerpo_texto=cuerpo_texto,
         cuerpo_html=mensaje_html,
         adjunto_ics=('tarea.ics', ics_content) if ics_content else None,
     )
+    if not ok:
+        logger.warning(f"No se pudo enviar email de tarea {tarea.id} a {tarea.asignado_a.email}: {err}")
+    return ok
 
 
 def enviar_email_reunion(reunion, ics_content=None):
@@ -493,25 +509,38 @@ def enviar_email_modificacion_reunion(reunion, cambios_lista, ics_content=None):
     return enviados
 
 
-def enviar_email_equipo(proyecto, personal):
-    asunto = f"Asignación al proyecto: {proyecto.nombre}"
+def enviar_email_equipo(proyecto, personal, es_lider: bool = False):
+    if not personal or not getattr(personal, 'email', None):
+        logger.warning(f"No se pudo enviar email de proyecto '{proyecto.nombre}': profesional sin correo.")
+        return False
+
+    rol_texto = "como Líder del Proyecto" if es_lider else "al equipo del proyecto"
+    asunto = f"Incorporación al proyecto: {proyecto.nombre}"
     token = personal.token_confirmacion
     url = f"{settings.FRONTEND_URL}/proyectos/{proyecto.id}?token={token}"
     nombre_seguro = escape(personal.nombre)
     proyecto_seguro = escape(proyecto.nombre)
 
+    cuerpo_texto = (
+        f"Hola {personal.nombre},\n\n"
+        f"Has sido agregado {rol_texto} \"{proyecto.nombre}\".\n"
+        f"Puedes consultarlo en: {url}\n"
+    )
     mensaje_html = f"""
     <h2>Hola {nombre_seguro},</h2>
-    <p>Has sido asignado al proyecto <strong>{proyecto_seguro}</strong>.</p>
+    <p>Has sido incorporado {rol_texto} <strong>{proyecto_seguro}</strong>.</p>
     <br>
     <a href="{url}" style="padding:10px 15px; background-color:#007bff; color:white; text-decoration:none; border-radius:5px;">Ver Proyecto</a>
     """
-    _enviar_correo_unificado(
+    ok, err = _enviar_correo_unificado(
         destinatarios=[personal.email],
         asunto=asunto,
-        cuerpo_texto="Por favor, visualice este email en un cliente que soporte HTML.",
+        cuerpo_texto=cuerpo_texto,
         cuerpo_html=mensaje_html,
     )
+    if not ok:
+        logger.warning(f"No se pudo enviar email de proyecto {proyecto.id} a {personal.email}: {err}")
+    return ok
 
 
 def enviar_email_recordatorio(recordatorio):

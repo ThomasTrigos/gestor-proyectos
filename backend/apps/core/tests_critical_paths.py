@@ -1468,6 +1468,149 @@ class PerformanceConsolidatedEndpointsTests(BaseCriticalPathTestCase):
         self.assertLessEqual(len(ctx_tab), 25, f'Demasiadas queries en tablero-completo: {len(ctx_tab)}')
 
 
+class WorkflowFixesRegressionTests(BaseCriticalPathTestCase):
+    """Regresión para Kanban, emails de asignación/proyecto y cierre post-reunión."""
+
+    def test_kanban_estado_actual_y_mover_tarjeta_actualiza_estado_y_orden(self):
+        col_por_hacer = self.proyecto.columnas_kanban.get(nombre='Por hacer')
+        col_progreso = self.proyecto.columnas_kanban.get(nombre='En Progreso')
+        col_completada = self.proyecto.columnas_kanban.get(nombre='Completada')
+
+        t_emp = Tarea.objects.create(
+            proyecto=self.proyecto,
+            asignado_a=self.empleado,
+            titulo='Tarjeta Propia Empleado',
+            descripcion='Movible por empleado asignado',
+            prioridad='MEDIA',
+            columna_kanban=col_por_hacer,
+            fecha_limite=timezone.localdate() + timedelta(days=5),
+        )
+        t_otra = Tarea.objects.create(
+            proyecto=self.proyecto,
+            asignado_a=self.lider,
+            titulo='Tarjeta Otro Integrante',
+            descripcion='No movible por empleado común',
+            prioridad='ALTA',
+            columna_kanban=col_por_hacer,
+            fecha_limite=timezone.localdate() + timedelta(days=6),
+        )
+
+        # GERENTE ve estado_actual del proyecto; EMPLEADO recibe None
+        self.client.force_authenticate(user=self.user_gerente)
+        res_board_ger = self.client.get(f'/api/proyectos/{self.proyecto.id}/kanban/')
+        self.assertEqual(res_board_ger.status_code, 200)
+        self.assertEqual(res_board_ger.data.get('estado_actual'), 'TRABAJANDO')
+
+        self.client.force_authenticate(user=self.user_empleado)
+        res_board_emp = self.client.get(f'/api/proyectos/{self.proyecto.id}/kanban/')
+        self.assertEqual(res_board_emp.status_code, 200)
+        self.assertIsNone(res_board_emp.data.get('estado_actual'))
+
+        # EMPLEADO asignado mueve su propia tarjeta -> En Progreso -> Completada
+        res_m1 = self.client.post(f'/api/proyectos/{self.proyecto.id}/kanban/mover-tarjeta/', {
+            'tarea_id': str(t_emp.id),
+            'columna_destino_id': str(col_progreso.id),
+            'nuevo_orden': 0,
+        }, format='json')
+        self.assertEqual(res_m1.status_code, 200)
+        t_emp.refresh_from_db()
+        self.assertEqual(t_emp.estado, 'EN_PROGRESO')
+        self.assertEqual(t_emp.columna_kanban_id, col_progreso.id)
+
+        # EMPLEADO NO puede mover tarjeta de otro compañero
+        res_forb = self.client.post(f'/api/proyectos/{self.proyecto.id}/kanban/mover-tarjeta/', {
+            'tarea_id': str(t_otra.id),
+            'columna_destino_id': str(col_completada.id),
+            'nuevo_orden': 0,
+        }, format='json')
+        self.assertEqual(res_forb.status_code, 403)
+
+        # RRHH sí puede mover tarjeta a Completada y persiste estado y orden
+        self.client.force_authenticate(user=self.user_rrhh)
+        res_rrhh = self.client.post(f'/api/proyectos/{self.proyecto.id}/kanban/mover-tarjeta/', {
+            'tarea_id': str(t_emp.id),
+            'columna_destino_id': str(col_completada.id),
+            'nuevo_orden': 0,
+        }, format='json')
+        self.assertEqual(res_rrhh.status_code, 200)
+        t_emp.refresh_from_db()
+        self.assertEqual(t_emp.estado, 'COMPLETADA')
+        self.assertIsNotNone(t_emp.fecha_completada)
+
+    def test_emails_asignacion_tarea_reasignacion_y_nuevo_proyecto(self):
+        from django.core import mail
+
+        self.client.force_authenticate(user=self.user_rrhh)
+        mail.outbox.clear()
+
+        # 1. Al crear proyecto con equipo_ids y lider_proyecto, notifica por defecto a ambos
+        res_proy = self.client.post('/api/proyectos/', {
+            'nombre': 'Proyecto Emails Notif',
+            'descripcion': 'Prueba emails equipo',
+            'empresa': str(self.empresa.id),
+            'tipo_servicio': ['DESARROLLO'],
+            'lider_proyecto': str(self.lider.id),
+            'equipo_ids': [str(self.empleado.id)],
+        }, format='json')
+        self.assertEqual(res_proy.status_code, 201)
+        destinatarios_proy = {dest for m in mail.outbox for dest in m.to}
+        self.assertIn(self.empleado.email, destinatarios_proy)
+        self.assertIn(self.lider.email, destinatarios_proy)
+
+        # 2. Al crear tarea y al reasignar tarea a otro personal, envía email
+        mail.outbox.clear()
+        res_t = self.client.post('/api/tareas/', {
+            'proyecto': str(self.proyecto.id),
+            'asignado_a': str(self.empleado.id),
+            'titulo': 'Tarea Notificada',
+            'descripcion': 'Envío inicial',
+            'prioridad': 'MEDIA',
+            'fecha_limite': str(timezone.localdate() + timedelta(days=3)),
+        }, format='json')
+        self.assertEqual(res_t.status_code, 201)
+        self.assertTrue(any(self.empleado.email in m.to for m in mail.outbox))
+
+        mail.outbox.clear()
+        res_reasignar = self.client.patch(f"/api/tareas/{res_t.data['id']}/", {
+            'asignado_a': str(self.empleado_ajeno.id),
+        }, format='json')
+        self.assertEqual(res_reasignar.status_code, 200)
+        destinatarios_reasig = {dest for m in mail.outbox for dest in m.to}
+        self.assertIn(self.empleado_ajeno.email, destinatarios_reasig)
+
+    def test_reunion_cierre_post_reunion_permite_guardar_resultado_y_acta(self):
+        self.client.force_authenticate(user=self.user_rrhh)
+        res_crea = self.client.post('/api/reuniones/', {
+            'proyecto': str(self.proyecto.id),
+            'titulo': 'Sync Semanal Cliente',
+            'tipo_reunion': 'VIRTUAL',
+            'fecha_hora_inicio': (timezone.now() + timedelta(days=1)).isoformat(),
+            'participantes_internos_ids': [str(self.gerente.id)],
+        }, format='json')
+        self.assertEqual(res_crea.status_code, 201)
+        reunion_id = res_crea.data['id']
+
+        # Gerente marca reunión como completada y registra evaluación y acta
+        self.client.force_authenticate(user=self.user_gerente)
+        res_comp = self.client.post(f'/api/reuniones/{reunion_id}/completar/')
+        self.assertEqual(res_comp.status_code, 200)
+        self.assertTrue(res_comp.data['completada'])
+
+        res_cierre = self.client.patch(f'/api/reuniones/{reunion_id}/', {
+            'resultado': 'EXCELENTE',
+            'compromisos': 'Enviar presupuesto firmado el viernes',
+            'acta': 'Acuerdos validados sin objeciones.',
+        }, format='json')
+        self.assertEqual(res_cierre.status_code, 200)
+        self.assertEqual(res_cierre.data['resultado'], 'EXCELENTE')
+
+        # Gerente sigue sin poder alterar título o agenda de reunión impuesta por RRHH
+        res_titulo = self.client.patch(f'/api/reuniones/{reunion_id}/', {
+            'titulo': 'Título alterado sin permiso',
+        }, format='json')
+        self.assertEqual(res_titulo.status_code, 403)
+
+
 
 
 

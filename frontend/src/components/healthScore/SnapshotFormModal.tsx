@@ -188,10 +188,10 @@ export const SnapshotFormModal: React.FC<SnapshotFormModalProps> = ({
             </div>
             <div>
               <h2 className="text-lg font-bold">
-                Nuevo Snapshot Periódico — Corte #{numeroCorte}
+                Nueva Evaluación de Seguimiento — Corte #{numeroCorte}
               </h2>
               <p className="text-xs text-indigo-200">
-                {proyectoNombre} • Evaluación de salud operativa, fricción y señales humanas
+                {proyectoNombre} • Revisión de plazos, presupuesto, relación con el cliente y clima del equipo
               </p>
             </div>
           </div>
@@ -217,7 +217,7 @@ export const SnapshotFormModal: React.FC<SnapshotFormModalProps> = ({
             <div className="flex items-center gap-2 text-indigo-900 text-xs">
               <Sparkles className="w-4 h-4 text-indigo-600 shrink-0" />
               <span>
-                <strong>Precarga inteligente:</strong> El sistema calcula automáticamente el EV por tareas, el PV por cronograma y reuniones realizadas.
+                <strong>Precarga automática:</strong> El sistema calcula el avance real según tareas completadas, el avance esperado por cronograma y las reuniones realizadas.
               </span>
             </div>
             <button
@@ -235,7 +235,7 @@ export const SnapshotFormModal: React.FC<SnapshotFormModalProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-semibold text-gray-700 mb-1">
-                Número de Corte / Snapshot
+                Número de Evaluación / Corte
               </label>
               <input
                 type="number"
@@ -262,20 +262,20 @@ export const SnapshotFormModal: React.FC<SnapshotFormModalProps> = ({
 
           {/* Bloque 2: Métricas Operativas EVM */}
           <div className="p-4 bg-gray-50 border border-gray-200 rounded-2xl space-y-4">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between flex-wrap gap-2">
               <h3 className="text-sm font-bold text-gray-900 flex items-center gap-2">
                 <TrendingUp className="w-4 h-4 text-indigo-600" />
-                Métricas EVM (Earned Value Management)
+                Progreso y Costos del Proyecto (Planificado vs. Real)
               </h3>
               <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-800">
-                SPI Estimado: {spiEstimado}
+                Cumplimiento de Plazos: {spiEstimado} {Number(spiEstimado) >= 1 ? '(A tiempo)' : '(Con atraso)'}
               </span>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
               <div>
                 <label className="block text-xs font-semibold text-gray-700 mb-1">
-                  PV: Planificado (%)
+                  Avance Planificado hasta hoy (%)
                 </label>
                 <input
                   type="number"
@@ -287,12 +287,12 @@ export const SnapshotFormModal: React.FC<SnapshotFormModalProps> = ({
                   className="w-full px-3 py-2 border border-gray-300 rounded-xl text-sm focus:ring-2 focus:ring-indigo-500 focus:outline-none bg-white"
                   required
                 />
-                <span className="text-[10px] text-gray-500">Avance esperado a hoy</span>
+                <span className="text-[10px] text-gray-500">Lo que debería estar hecho hoy</span>
               </div>
 
               <div>
                 <label className="block text-xs font-semibold text-gray-700 mb-1">
-                  EV: Completado Real (%)
+                  Avance Real Completado (%)
                 </label>
                 <input
                   type="number"
@@ -304,12 +304,12 @@ export const SnapshotFormModal: React.FC<SnapshotFormModalProps> = ({
                   className="w-full px-3 py-2 border border-gray-300 rounded-xl text-sm focus:ring-2 focus:ring-indigo-500 focus:outline-none bg-white"
                   required
                 />
-                <span className="text-[10px] text-gray-500">Avance real medido</span>
+                <span className="text-[10px] text-gray-500">Lo realmente entregado hasta hoy</span>
               </div>
 
               <div>
                 <label className="block text-xs font-semibold text-gray-700 mb-1">
-                  AC: Costo Real / Pagado ($)
+                  Costo Real / Pagado ($)
                 </label>
                 <input
                   type="number"
@@ -357,7 +357,7 @@ export const SnapshotFormModal: React.FC<SnapshotFormModalProps> = ({
                       : 'bg-blue-100 text-blue-800'
                   }`}
                 >
-                  RFC: {rfcCalculado.toFixed(0)}% culpa del cliente
+                  Demoras por parte del Cliente: {rfcCalculado.toFixed(0)}%
                 </span>
               )}
             </div>
@@ -588,7 +588,7 @@ export const SnapshotFormModal: React.FC<SnapshotFormModalProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
               <div className="p-2.5 bg-white border border-gray-200 rounded-xl space-y-1">
                 <div className="flex justify-between text-xs">
-                  <span className="font-semibold text-gray-700">Empoderamiento (N4):</span>
+                  <span className="font-semibold text-gray-700">Autonomía del Equipo:</span>
                   <span className="font-bold text-indigo-600">{Math.round(n4Empoderamiento * 100)}%</span>
                 </div>
                 <input
@@ -600,12 +600,12 @@ export const SnapshotFormModal: React.FC<SnapshotFormModalProps> = ({
                   onChange={(e) => setN4Empoderamiento(parseFloat(e.target.value))}
                   className="w-full accent-indigo-600"
                 />
-                <span className="text-[10px] text-gray-400 block">β=0.663 (Resolución vs permiso)</span>
+                <span className="text-[10px] text-gray-400 block">Capacidad de avanzar sin trabas</span>
               </div>
 
               <div className="p-2.5 bg-white border border-gray-200 rounded-xl space-y-1">
                 <div className="flex justify-between text-xs">
-                  <span className="font-semibold text-gray-700">Participación Cliente (N6):</span>
+                  <span className="font-semibold text-gray-700">Involucramiento Cliente:</span>
                   <span className="font-bold text-indigo-600">{Math.round(n6Participacion * 100)}%</span>
                 </div>
                 <input
@@ -617,12 +617,12 @@ export const SnapshotFormModal: React.FC<SnapshotFormModalProps> = ({
                   onChange={(e) => setN6Participacion(parseFloat(e.target.value))}
                   className="w-full accent-indigo-600"
                 />
-                <span className="text-[10px] text-gray-400 block">Aporte constructivo del sponsor</span>
+                <span className="text-[10px] text-gray-400 block">Aporte constructivo del referente</span>
               </div>
 
               <div className="p-2.5 bg-white border border-gray-200 rounded-xl space-y-1">
                 <div className="flex justify-between text-xs">
-                  <span className="font-semibold text-gray-700">Índice Tensión (N7):</span>
+                  <span className="font-semibold text-gray-700">Nivel de Tensión:</span>
                   <span className={`font-bold ${n7Tension > 0.2 ? 'text-red-600' : 'text-gray-600'}`}>
                     {Math.round(n7Tension * 100)}%
                   </span>
@@ -636,7 +636,7 @@ export const SnapshotFormModal: React.FC<SnapshotFormModalProps> = ({
                   onChange={(e) => setN7Tension(parseFloat(e.target.value))}
                   className="w-full accent-red-600"
                 />
-                <span className="text-[10px] text-gray-400 block">Léxico de conflicto o penalización</span>
+                <span className="text-[10px] text-gray-400 block">Desacuerdos o fricción detectada</span>
               </div>
             </div>
           </div>
@@ -662,7 +662,7 @@ export const SnapshotFormModal: React.FC<SnapshotFormModalProps> = ({
               className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-sm font-semibold flex items-center gap-2 shadow-lg shadow-indigo-600/20 transition-all disabled:opacity-50"
             >
               <Save className="w-4 h-4" />
-              {submitting ? 'Procesando...' : 'Calcular & Guardar Snapshot'}
+              {submitting ? 'Procesando...' : 'Calcular y Guardar Evaluación'}
             </button>
           </div>
         </div>

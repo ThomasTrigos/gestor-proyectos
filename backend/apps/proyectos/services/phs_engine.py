@@ -263,33 +263,33 @@ def generar_desglose_shap(
     factores = []
     base_score = 75  # Línea base para la descomposición
 
-    # Factor 1: Día 0 / Experiencia PM
+    # Factor 1: Experiencia del Líder
     if dia0:
         exp = int(dia0.get('pm_experiencia_anios', 3) or 3)
         imp_exp = min(12, max(-8, (exp - 3) * 2))
         factores.append({
-            'variable': 'Experiencia del PM',
-            'valor_real': f"{exp} años",
+            'variable': 'Experiencia del Líder del Proyecto',
+            'valor_real': f"{exp} años de trayectoria",
             'impacto': imp_exp,
             'signo': 'positivo' if imp_exp > 0 else ('negativo' if imp_exp < 0 else 'neutral'),
-            'explicacion': 'Predictor clave de gobernanza y capacidad de respuesta.'
+            'explicacion': 'Capacidad de conducción y respuesta ante imprevistos.'
         })
 
-    # Factor 2: Desempeño EVM / CSI
+    # Factor 2: Cumplimiento de Plazos y Presupuesto
     csi = evm['csi']
     if csi >= 1.0:
         imp_csi = min(12, int((csi - 1.0) * 20))
     else:
         imp_csi = max(-22, int((csi - 1.0) * 35))
     factores.append({
-        'variable': 'Índice de Recuperabilidad (CSI = CPI × SPI)',
-        'valor_real': f"CSI: {csi:.2f} (SPI: {evm['spi']:.2f}, CPI: {evm['cpi']:.2f})",
+        'variable': 'Capacidad de Recuperación (Plazos y Presupuesto)',
+        'valor_real': f"Índice combinado: {csi:.2f} (Plazos: {evm['spi']:.2f}, Presupuesto: {evm['cpi']:.2f})",
         'impacto': imp_csi,
         'signo': 'positivo' if imp_csi > 0 else ('negativo' if imp_csi < 0 else 'neutral'),
-        'explicacion': 'Determina la probabilidad matemática de revertir desviaciones.'
+        'explicacion': 'Indica qué tan recuperables son las desviaciones actuales de tiempo y costo.'
     })
 
-    # Factor 3: Fricción del Cliente (RFC)
+    # Factor 3: Demoras atribuibles al Cliente
     rfc = friccion['rfc']
     if rfc > 0.40:
         imp_rfc = -int(rfc * 20)
@@ -298,36 +298,36 @@ def generar_desglose_shap(
     else:
         imp_rfc = -int(rfc * 10)
     factores.append({
-        'variable': 'Fricción con Cliente (RFC)',
-        'valor_real': f"{int(rfc * 100)}% del retraso atribuible al cliente",
+        'variable': 'Demoras Atribuibles al Cliente',
+        'valor_real': f"{int(rfc * 100)}% de los días de retraso",
         'impacto': imp_rfc,
         'signo': 'positivo' if imp_rfc > 0 else ('negativo' if imp_rfc < 0 else 'neutral'),
-        'explicacion': 'Alerta de demoras externas en validaciones o dependencias.'
+        'explicacion': 'Impacto por falta de aprobaciones, respuestas o definiciones del cliente.'
     })
 
-    # Factor 4: Empoderamiento Psicológico (N4)
+    # Factor 4: Autonomía del Equipo
     n4 = nlp.get('n4_empoderamiento', 0.70)
     imp_n4 = int((n4 - 0.60) * 20)
     factores.append({
-        'variable': 'Empoderamiento del Equipo (NLP N4)',
-        'valor_real': f"{int(n4 * 100)}% autonomía resolutiva",
+        'variable': 'Autonomía y Resolución del Equipo',
+        'valor_real': f"{int(n4 * 100)}% de capacidad resolutiva",
         'impacto': imp_n4,
         'signo': 'positivo' if imp_n4 > 0 else ('negativo' if imp_n4 < 0 else 'neutral'),
-        'explicacion': 'Predictor humano #1 (β=0.663, Ahmad et al.): proactividad vs bloqueo.'
+        'explicacion': 'Principal factor humano: capacidad de avanzar con iniciativa sin bloqueos.'
     })
 
-    # Factor 5: Participación del Cliente (N6)
+    # Factor 5: Participación del Cliente
     n6 = nlp.get('n6_participacion_cliente', 0.50)
     imp_n6 = int((n6 - 0.50) * 15)
     factores.append({
-        'variable': 'Participación Activa del Cliente (NLP N6)',
-        'valor_real': f"{int(n6 * 100)}% involucramiento constructivo",
+        'variable': 'Involucramiento del Cliente en Reuniones',
+        'valor_real': f"{int(n6 * 100)}% de participación constructiva",
         'impacto': imp_n6,
         'signo': 'positivo' if imp_n6 > 0 else ('negativo' if imp_n6 < 0 else 'neutral'),
-        'explicacion': 'Nivel de compromiso e implicación directa del sponsor.'
+        'explicacion': 'Nivel de compromiso e implicación directa de los referentes del cliente.'
     })
 
-    # Factor 6: Tensión o Tendencia de Sentimiento (N7 / ΔS)
+    # Factor 6: Clima y Tensión en Reuniones
     n7 = nlp.get('n7_tension', 0.05)
     delta_s = nlp.get('delta_s', 0.0)
     imp_tension = 0
@@ -340,14 +340,14 @@ def generar_desglose_shap(
 
     if imp_tension != 0:
         factores.append({
-            'variable': 'Clima y Tensión de Reuniones (NLP N7 / ΔS)',
-            'valor_real': f"Tensión: {n7:.2f} | Tendencia: {delta_s:+.2f}",
+            'variable': 'Clima y Tensión en las Reuniones',
+            'valor_real': f"Nivel de tensión: {int(n7 * 100)}% | Variación del ánimo: {delta_s:+.2f}",
             'impacto': imp_tension,
             'signo': 'positivo' if imp_tension > 0 else 'negativo',
-            'explicacion': 'Frecuencia de términos de fricción o variación de polaridad.'
+            'explicacion': 'Presencia de desacuerdos, reclamos o mejoras en el tono de conversación.'
         })
 
-    # Factor 7: Ratio de Contacto
+    # Factor 7: Frecuencia de Reuniones
     contacto = friccion['ratio_contacto']
     if contacto < 0.60:
         imp_contacto = -6
@@ -357,11 +357,11 @@ def generar_desglose_shap(
         imp_contacto = 0
     if imp_contacto != 0:
         factores.append({
-            'variable': 'Cadencia de Contacto (C1)',
-            'valor_real': f"{friccion.get('reuniones_reales', 1)}/{friccion.get('reuniones_planificadas', 1)} reuniones",
+            'variable': 'Frecuencia de Reuniones de Seguimiento',
+            'valor_real': f"{friccion.get('reuniones_reales', 1)} de {friccion.get('reuniones_planificadas', 1)} reuniones",
             'impacto': imp_contacto,
             'signo': 'positivo' if imp_contacto > 0 else 'negativo',
-            'explicacion': 'Frecuencia de sincronización respecto a lo programado.'
+            'explicacion': 'Cumplimiento de las instancias de seguimiento respecto a lo programado.'
         })
 
     return {
@@ -387,60 +387,61 @@ def redactar_accion_recomendada(
     rfc = friccion.get('rfc', 0.0)
     if rfc >= 0.65:
         recomendaciones.append(
-            f"El {int(rfc*100)}% del retraso registrado es atribuible a aprobaciones o dependencias del cliente. "
-            "Acción urgente: Convocar una reunión de alineación con el sponsor para transparentar el cronograma "
-            "y formalizar acuerdos de tiempo de respuesta (SLA de validaciones)."
+            f"El {int(rfc*100)}% del retraso registrado depende de aprobaciones o respuestas del cliente. "
+            "Acción urgente: Convocar una reunión de alineación para transparentar el cronograma "
+            "y formalizar acuerdos de tiempos máximos de validación."
         )
     elif rfc >= 0.45:
         recomendaciones.append(
-            "Se detectan demoras en la respuesta del cliente. Conviene registrar por escrito las solicitudes pendientes."
+            "Se detectan demoras en las respuestas del cliente. Conviene dejar por escrito las solicitudes pendientes."
         )
 
-    # 2. Diagnóstico operativo EVM / CSI
+    # 2. Diagnóstico operativo (Plazos y Costos)
     csi = evm.get('csi', 1.0)
     spi = evm.get('spi', 1.0)
     cpi = evm.get('cpi', 1.0)
     if csi < 0.70:
         recomendaciones.append(
-            f"El Cost-Schedule Index (CSI = {csi:.2f}) se encuentra en zona crítica (< 0.70). Matemáticamente "
-            "es muy difícil recuperar tiempo y costo simultáneamente sin una intervención estructural. "
-            "Acción sugerida: Negociar recorte de alcance o reprogramación formal de hitos."
+            f"La capacidad de recuperación combinada de plazos y presupuesto ({csi:.2f}) cayó a zona crítica (< 0.70). "
+            "Sin cambios estructurales será muy difícil recuperar tiempo y costo a la vez. "
+            "Acción sugerida: Negociar un recorte de alcance o reprogramar formalmente las entregas."
         )
     elif spi < 0.85:
         recomendaciones.append(
-            f"El cronograma presenta atraso relevante (SPI = {spi:.2f}). Se recomienda priorizar el backlog "
-            "y desestimar temporalmente tareas de baja urgencia."
+            f"El cronograma presenta un atraso relevante (cumplimiento de plazos: {spi:.2f}). "
+            "Se recomienda priorizar las tareas críticas y postergar temporalmente las de menor urgencia."
         )
     elif cpi < 0.85:
         recomendaciones.append(
-            f"Existe sobrecosto operativo (CPI = {cpi:.2f}). Revisar horas insumidas y costos de infraestructura."
+            f"Existe sobrecosto respecto a lo avanzado (eficiencia de presupuesto: {cpi:.2f}). "
+            "Revisar horas insumidas y gastos operativos."
         )
 
-    # 3. Diagnóstico humano / NLP
+    # 3. Diagnóstico humano
     n4 = nlp.get('n4_empoderamiento', 0.70)
     if n4 < 0.45:
         recomendaciones.append(
-            "El equipo técnico muestra bajo empoderamiento y dependencia constante de aprobaciones externas. "
-            "Acción: Otorgar mayor autonomía en decisiones técnicas y destrabar cuellos de botella de gestión."
+            "El equipo técnico muestra poca autonomía y depende constantemente de aprobaciones externas. "
+            "Acción: Otorgar mayor margen de decisión técnica y destrabar cuellos de botella."
         )
 
     n7 = nlp.get('n7_tension', 0.0)
     if n7 >= 0.25:
         recomendaciones.append(
-            "Se registraron términos de tensión, reclamos o riesgo contractual en las reuniones recientes. "
-            "Acción: Conducir una sesión de retrospectiva interna y asegurar que el alcance pactado no tenga ambigüedades."
+            "Se registraron señales de tensión, reclamos o desacuerdos en las reuniones recientes. "
+            "Acción: Realizar una reunión interna de ajuste y aclarar las expectativas del alcance pactado."
         )
 
     # Si todo está saludable
     if not recomendaciones:
         if phs >= 75:
             recomendaciones.append(
-                "El proyecto muestra un desempeño saludable en todas sus dimensiones (EVM equilibrado, buena sincronización "
-                "y clima positivo en el equipo). Mantener la cadencia semanal de seguimiento."
+                "El proyecto muestra un desempeño saludable en todas sus dimensiones (plazos, presupuesto, sincronización "
+                "y clima positivo en el equipo). Mantener el ritmo semanal de seguimiento."
             )
         else:
             recomendaciones.append(
-                "El proyecto se mantiene en rango aceptable con desviaciones moderadas. Continuar con el monitoreo periódico."
+                "El proyecto se mantiene en rango aceptable con desviaciones moderadas. Continuar con el seguimiento periódico."
             )
 
     return "\n\n".join(recomendaciones)

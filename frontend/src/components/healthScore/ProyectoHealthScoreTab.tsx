@@ -168,8 +168,8 @@ export const ProyectoHealthScoreTab: React.FC<ProyectoHealthScoreTabProps> = ({
                 Alerta de Seguimiento Semanal
               </h4>
               <p className="text-xs text-amber-700">
-                Han transcurrido {alerta_snapshot_pendiente.dias_desde_ultimo} días desde el último corte.
-                Registrar un snapshot periódico mantiene actualizadas las alertas de no retorno (CSI) y fricción.
+                Han transcurrido {alerta_snapshot_pendiente.dias_desde_ultimo} días desde la última evaluación.
+                Registrar un seguimiento periódico mantiene actualizadas las alertas de recuperabilidad y demoras.
               </p>
             </div>
           </div>
@@ -190,7 +190,7 @@ export const ProyectoHealthScoreTab: React.FC<ProyectoHealthScoreTabProps> = ({
         <div>
           <div className="flex items-center gap-2">
             <h2 className="text-xl font-bold text-gray-900">
-              Project Health Score (PHS)
+              Salud General del Proyecto
             </h2>
             <span
               className={`px-3 py-1 rounded-full text-xs font-bold border ${getBadgeRiesgo()}`}
@@ -199,7 +199,7 @@ export const ProyectoHealthScoreTab: React.FC<ProyectoHealthScoreTabProps> = ({
             </span>
           </div>
           <p className="text-xs text-gray-500 mt-0.5">
-            Predictor de éxito de software basado en EVM, fricción con stakeholders y empoderamiento NLP
+            Evaluación integral de plazos, presupuesto, relación con el cliente y clima del equipo
           </p>
         </div>
 
@@ -288,10 +288,10 @@ export const ProyectoHealthScoreTab: React.FC<ProyectoHealthScoreTabProps> = ({
 
         {/* Métricas Clave de Salud */}
         <div className="lg:col-span-2 grid grid-cols-2 sm:grid-cols-3 gap-3">
-          {/* CSI */}
+          {/* Capacidad de Recuperación */}
           <div className="bg-white border border-gray-100 rounded-2xl p-4 shadow-xs flex flex-col justify-between">
             <div className="flex items-center justify-between text-xs font-medium text-gray-500">
-              <span>Recuperabilidad (CSI)</span>
+              <span>Capacidad de Recuperación</span>
               <Compass className="w-4 h-4 text-indigo-500" />
             </div>
             <div className="my-2">
@@ -310,13 +310,13 @@ export const ProyectoHealthScoreTab: React.FC<ProyectoHealthScoreTabProps> = ({
                 {(ultimo_snapshot?.csi ?? 1.0) < 0.7 ? 'Punto no retorno' : (ultimo_snapshot?.csi ?? 1.0) < 0.9 ? 'Atención' : 'Recuperable'}
               </span>
             </div>
-            <p className="text-[10px] text-gray-400">CPI × SPI (Eddoug et al.)</p>
+            <p className="text-[10px] text-gray-400">Combina plazos y presupuesto (ideal ≥ 0.90)</p>
           </div>
 
-          {/* RFC */}
+          {/* Demoras del Cliente */}
           <div className="bg-white border border-gray-100 rounded-2xl p-4 shadow-xs flex flex-col justify-between">
             <div className="flex items-center justify-between text-xs font-medium text-gray-500">
-              <span>Fricción Cliente (RFC)</span>
+              <span>Demoras del Cliente</span>
               <Users className="w-4 h-4 text-indigo-500" />
             </div>
             <div className="my-2">
@@ -332,16 +332,16 @@ export const ProyectoHealthScoreTab: React.FC<ProyectoHealthScoreTabProps> = ({
                     : 'bg-emerald-50 text-emerald-700'
                 }`}
               >
-                {(ultimo_snapshot?.rfc ?? 0) >= 0.65 ? 'Alerta Abandono' : 'En Rango'}
+                {(ultimo_snapshot?.rfc ?? 0) >= 0.65 ? 'Alerta de bloqueo' : 'En rango normal'}
               </span>
             </div>
-            <p className="text-[10px] text-gray-400">Demoras atribuibles al cliente</p>
+            <p className="text-[10px] text-gray-400">Atrasos por aprobaciones o falta de respuesta</p>
           </div>
 
-          {/* N4 Empoderamiento */}
+          {/* Autonomía del Equipo */}
           <div className="bg-white border border-gray-100 rounded-2xl p-4 shadow-xs flex flex-col justify-between">
             <div className="flex items-center justify-between text-xs font-medium text-gray-500">
-              <span>Empoderamiento (N4)</span>
+              <span>Autonomía del Equipo</span>
               <Award className="w-4 h-4 text-indigo-500" />
             </div>
             <div className="my-2">
@@ -349,16 +349,16 @@ export const ProyectoHealthScoreTab: React.FC<ProyectoHealthScoreTabProps> = ({
                 {Math.round((ultimo_snapshot?.n4_empoderamiento ?? 0.7) * 100)}%
               </div>
               <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 inline-block mt-1">
-                Predictor #1 Humano
+                Principal indicador humano
               </span>
             </div>
-            <p className="text-[10px] text-gray-400">β=0.663 (Ahmad et al.)</p>
+            <p className="text-[10px] text-gray-400">Capacidad del equipo para resolver sin trabas</p>
           </div>
 
-          {/* SPI */}
+          {/* Cumplimiento de Plazos */}
           <div className="bg-white border border-gray-100 rounded-2xl p-4 shadow-xs flex flex-col justify-between">
             <div className="flex items-center justify-between text-xs font-medium text-gray-500">
-              <span>Desempeño Tiempo (SPI)</span>
+              <span>Cumplimiento de Plazos</span>
               <Clock className="w-4 h-4 text-indigo-500" />
             </div>
             <div className="my-2">
@@ -366,16 +366,16 @@ export const ProyectoHealthScoreTab: React.FC<ProyectoHealthScoreTabProps> = ({
                 {ultimo_snapshot?.spi ?? '1.00'}
               </div>
               <span className="text-[11px] text-gray-500">
-                {(ultimo_snapshot?.spi ?? 1.0) >= 1.0 ? 'Adelantado / A tiempo' : 'Atrasado'}
+                {(ultimo_snapshot?.spi ?? 1.0) >= 1.0 ? 'Adelantado / A tiempo' : 'Con atraso'}
               </span>
             </div>
-            <p className="text-[10px] text-gray-400">EV / PV</p>
+            <p className="text-[10px] text-gray-400">Avance real frente al planificado (ideal ≥ 1.00)</p>
           </div>
 
-          {/* CPI */}
+          {/* Eficiencia de Presupuesto */}
           <div className="bg-white border border-gray-100 rounded-2xl p-4 shadow-xs flex flex-col justify-between">
             <div className="flex items-center justify-between text-xs font-medium text-gray-500">
-              <span>Desempeño Costo (CPI)</span>
+              <span>Eficiencia de Presupuesto</span>
               <Activity className="w-4 h-4 text-indigo-500" />
             </div>
             <div className="my-2">
@@ -386,7 +386,7 @@ export const ProyectoHealthScoreTab: React.FC<ProyectoHealthScoreTabProps> = ({
                 {(ultimo_snapshot?.cpi ?? 1.0) >= 1.0 ? 'En presupuesto' : 'Sobrecosto'}
               </span>
             </div>
-            <p className="text-[10px] text-gray-400">EV / AC</p>
+            <p className="text-[10px] text-gray-400">Valor entregado frente al gasto real (ideal ≥ 1.00)</p>
           </div>
 
           {/* Tareas Vencidas */}
@@ -429,10 +429,10 @@ export const ProyectoHealthScoreTab: React.FC<ProyectoHealthScoreTabProps> = ({
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-bold text-gray-900 flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-indigo-600" />
-              Desglose Explicable Atribuible (SHAP Waterfall)
+              Factores que Explican el Puntaje Actual
             </h3>
             <span className="text-xs text-gray-400">
-              Puntaje base: {desglose_explicabilidad.puntaje_base} pts → PHS Actual: {score} pts
+              Puntaje base: {desglose_explicabilidad.puntaje_base} pts → Salud actual: {score} pts
             </span>
           </div>
 
@@ -474,11 +474,11 @@ export const ProyectoHealthScoreTab: React.FC<ProyectoHealthScoreTabProps> = ({
       {/* Gráficos de Evolución Histórica (Recharts) */}
       {historico_grafico && historico_grafico.length > 0 && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* Gráfico 1: PHS en el tiempo */}
+          {/* Gráfico 1: Salud en el tiempo */}
           <div className="bg-white border border-gray-100 rounded-2xl p-6 shadow-xs space-y-4">
             <h3 className="text-sm font-bold text-gray-900 flex items-center gap-2">
               <TrendingUp className="w-4 h-4 text-indigo-600" />
-              Evolución del Project Health Score (PHS)
+              Evolución de la Salud del Proyecto
             </h3>
             <div className="h-64 w-full">
               <ResponsiveContainer width="100%" height="100%">
@@ -507,18 +507,18 @@ export const ProyectoHealthScoreTab: React.FC<ProyectoHealthScoreTabProps> = ({
                     strokeWidth={2.5}
                     fillOpacity={1}
                     fill="url(#phsGradient)"
-                    name="PHS (Pts)"
+                    name="Salud del Proyecto (Pts)"
                   />
                 </AreaChart>
               </ResponsiveContainer>
             </div>
           </div>
 
-          {/* Gráfico 2: CSI y Fricción con Cliente */}
+          {/* Gráfico 2: Recuperación y Demoras con Cliente */}
           <div className="bg-white border border-gray-100 rounded-2xl p-6 shadow-xs space-y-4">
             <h3 className="text-sm font-bold text-gray-900 flex items-center gap-2">
               <Activity className="w-4 h-4 text-indigo-600" />
-              Métricas Operativas (CSI y Fricción RFC %)
+              Capacidad de Recuperación y Demoras del Cliente (%)
             </h3>
             <div className="h-64 w-full">
               <ResponsiveContainer width="100%" height="100%">
@@ -540,14 +540,14 @@ export const ProyectoHealthScoreTab: React.FC<ProyectoHealthScoreTabProps> = ({
                     dataKey="csi"
                     stroke="#059669"
                     strokeWidth={2}
-                    name="CSI (Recuperabilidad)"
+                    name="Capacidad de Recuperación"
                   />
                   <Line
                     type="monotone"
                     dataKey="rfc"
                     stroke="#dc2626"
                     strokeWidth={2}
-                    name="RFC (% Culpa Cliente)"
+                    name="Demoras del Cliente (%)"
                   />
                   <Line
                     type="monotone"
@@ -555,7 +555,7 @@ export const ProyectoHealthScoreTab: React.FC<ProyectoHealthScoreTabProps> = ({
                     stroke="#2563eb"
                     strokeWidth={1.5}
                     strokeDasharray="4 4"
-                    name="Empoderamiento %"
+                    name="Autonomía del Equipo %"
                   />
                 </LineChart>
               </ResponsiveContainer>

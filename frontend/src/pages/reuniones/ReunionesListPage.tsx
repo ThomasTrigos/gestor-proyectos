@@ -15,9 +15,9 @@ import { Reunion, RolPersonal, TipoReunion } from '../../types';
 import { useAuth } from '../../hooks/useAuth';
 import { getResults, formatDateTime, formatDate } from '../../utils/formatters';
 import { Calendar, Trash2, RotateCcw, AlertCircle, CheckCircle2, Video, Phone, Users, MapPin, Sparkles } from 'lucide-react';
-import { HealthScorePromptModal } from '../../components/healthScore/HealthScorePromptModal';
 import { SnapshotFormModal } from '../../components/healthScore/SnapshotFormModal';
 import { DiagnosticoReunionModal } from '../../components/reuniones/DiagnosticoReunionModal';
+import { PostReunionCierreModal, PostReunionTarget } from '../../components/reuniones/PostReunionCierreModal';
 import { DiagnosticoReunion } from '../../types';
 
 
@@ -65,8 +65,8 @@ export default function ReunionesListPage() {
     });
   }, [proyData, user]);
 
-  // Estados para modal reactivo de salud al terminar reunión
-  const [promptSaludOpen, setPromptSaludOpen] = useState(false);
+  // Estados para cierre post-reunión y evaluación de salud
+  const [cierreReunionTarget, setCierreReunionTarget] = useState<PostReunionTarget | null>(null);
   const [reunionProyecto, setReunionProyecto] = useState<{ id: string; nombre: string; titulo: string } | null>(null);
   const [snapshotModalOpen, setSnapshotModalOpen] = useState(false);
 
@@ -95,16 +95,22 @@ export default function ReunionesListPage() {
     const rPrevia = rawReuniones.find(r => r.id === id);
     try {
       setAccionLoading(id);
-      await reunionesApi.completar(id);
-      invalidateAppCaches(['reuniones', 'calendario']);
+      const res = await reunionesApi.completar(id);
+      invalidateAppCaches(['reuniones', 'calendario', 'proyectos']);
       refetch();
 
-      // Si la reunión no estaba completada y pertenece a un proyecto, sugerir actualización de salud (solo RRHH/Gerente)
-      if (isManagerOrHR && rPrevia && !(rPrevia as any).completada && rPrevia.proyecto) {
-        const projId = typeof rPrevia.proyecto === 'object' ? (rPrevia.proyecto as any).id : rPrevia.proyecto;
-        const projNombre = (rPrevia as any).proyecto_nombre || 'Proyecto';
-        setReunionProyecto({ id: projId, nombre: projNombre, titulo: rPrevia.titulo });
-        setPromptSaludOpen(true);
+      if (res?.completada && rPrevia) {
+        const projId = typeof rPrevia.proyecto === 'object' ? (rPrevia.proyecto as any)?.id : (rPrevia.proyecto_id || rPrevia.proyecto || null);
+        const projNombre = (rPrevia as any).proyecto_nombre || null;
+        setCierreReunionTarget({
+          id: rPrevia.id,
+          titulo: rPrevia.titulo,
+          proyectoId: projId,
+          proyectoNombre: projNombre,
+          acta: rPrevia.acta || '',
+          resultado: rPrevia.resultado || '',
+          compromisos: rPrevia.compromisos || '',
+        });
       }
     } catch (err: any) {
       alert(err.response?.data?.error || 'No se pudo actualizar el estado de la reunión');
@@ -439,23 +445,24 @@ export default function ReunionesListPage() {
         </Table>
       )}
 
-      {/* Modal Reactivo de Salud al Terminar Reunión */}
-      {reunionProyecto && (
-        <HealthScorePromptModal
-          isOpen={promptSaludOpen}
-          onClose={() => {
-            setPromptSaludOpen(false);
-            setReunionProyecto(null);
-          }}
-          onConfirm={() => {
-            setPromptSaludOpen(false);
+      {/* Modal Post-Reunión: ¿Cómo fue? + Compromisos + Acta */}
+      <PostReunionCierreModal
+        isOpen={!!cierreReunionTarget}
+        onClose={() => setCierreReunionTarget(null)}
+        reunion={cierreReunionTarget}
+        isManagerOrHR={isManagerOrHR}
+        onSaved={() => refetch()}
+        onIrASnapshot={(target) => {
+          if (isManagerOrHR && target.proyectoId) {
+            setReunionProyecto({
+              id: target.proyectoId,
+              nombre: target.proyectoNombre || 'Proyecto',
+              titulo: target.titulo,
+            });
             setSnapshotModalOpen(true);
-          }}
-          proyectoNombre={reunionProyecto.nombre}
-          motivo="REUNION_COMPLETADA"
-          detalle={`Se finalizó la reunión "${reunionProyecto.titulo}". Puedes registrar o procesar el acta de la misma.`}
-        />
-      )}
+          }
+        }}
+      />
 
       {/* Modal de Carga de Snapshot */}
       {reunionProyecto && (

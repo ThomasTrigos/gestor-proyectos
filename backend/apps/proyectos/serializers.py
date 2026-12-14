@@ -62,7 +62,7 @@ class ProyectoSerializer(serializers.ModelSerializer):
         write_only=True,
         required=False
     )
-    notificar_equipo = serializers.BooleanField(write_only=True, required=False, default=False)
+    notificar_equipo = serializers.BooleanField(write_only=True, required=False, default=True)
     
     class Meta:
         model = Proyecto
@@ -177,34 +177,51 @@ class ProyectoSerializer(serializers.ModelSerializer):
             })
         return data
 
-    def create(self, validated_data):
-        equipo_ids = validated_data.pop('equipo_ids', [])
-        notificar = validated_data.pop('notificar_equipo', False)
-        proyecto = super().create(validated_data)
-        
-        for pid in equipo_ids:
-            try:
-                personal = Personal.objects.get(id=pid)
-                pe, created = ProyectoEquipo.objects.get_or_create(proyecto=proyecto, personal=personal)
-                if created and notificar:
-                    from apps.core.services.email_service import enviar_email_equipo
-                    try:
-                        enviar_email_equipo(proyecto, personal)
-                        pe.notificado_email = True
-                        pe.save(update_fields=['notificado_email'])
-                    except Exception:
-                        pass
-            except Personal.DoesNotExist:
-                continue
+    def _notificar_miembro_proyecto(self, proyecto, pe, es_lider=False):
+        from apps.core.services.email_service import enviar_email_equipo, despachar_en_background
+        try:
+            despachar_en_background(enviar_email_equipo, proyecto, pe.personal, es_lider=es_lider)
+            pe.notificado_email = True
+            pe.save(update_fields=['notificado_email'])
+        except Exception:
+            pass
+
+    def _sincronizar_y_notificar_equipo(self, proyecto, equipo_ids, notificar, lider_anterior_id=None):
+        if equipo_ids is not None:
+            for pid in equipo_ids:
+                try:
+                    personal = Personal.objects.get(id=pid)
+                    pe, created = ProyectoEquipo.objects.get_or_create(proyecto=proyecto, personal=personal)
+                    if created and notificar:
+                        es_lid = bool(proyecto.lider_proyecto_id and str(proyecto.lider_proyecto_id) == str(personal.id))
+                        self._notificar_miembro_proyecto(proyecto, pe, es_lider=es_lid)
+                except Personal.DoesNotExist:
+                    continue
 
         proyecto.asegurar_lider_en_equipo()
+
+        # Notificar también al líder si es nuevo en el proyecto o acaba de ser designado líder
+        if notificar and proyecto.lider_proyecto_id and proyecto.lider_proyecto_id != lider_anterior_id:
+            pe_lider = ProyectoEquipo.objects.filter(
+                proyecto=proyecto,
+                personal_id=proyecto.lider_proyecto_id
+            ).select_related('personal').first()
+            if pe_lider and not pe_lider.notificado_email:
+                self._notificar_miembro_proyecto(proyecto, pe_lider, es_lider=True)
+
+    def create(self, validated_data):
+        equipo_ids = validated_data.pop('equipo_ids', [])
+        notificar = validated_data.pop('notificar_equipo', True)
+        proyecto = super().create(validated_data)
+        self._sincronizar_y_notificar_equipo(proyecto, equipo_ids, notificar, lider_anterior_id=None)
         return proyecto
 
     def update(self, instance, validated_data):
         equipo_ids = validated_data.pop('equipo_ids', None)
-        notificar = validated_data.pop('notificar_equipo', False)
+        notificar = validated_data.pop('notificar_equipo', True)
+        lider_anterior_id = instance.lider_proyecto_id
         proyecto = super().update(instance, validated_data)
-        
+
         if equipo_ids is not None:
             # Eliminar miembros que no estén en la lista enviada, excepto si es el líder actual
             lider_id = proyecto.lider_proyecto_id
@@ -213,22 +230,7 @@ class ProyectoSerializer(serializers.ModelSerializer):
                 miembros_a_eliminar = miembros_a_eliminar.exclude(personal_id=lider_id)
             miembros_a_eliminar.delete()
 
-            for pid in equipo_ids:
-                try:
-                    personal = Personal.objects.get(id=pid)
-                    pe, created = ProyectoEquipo.objects.get_or_create(proyecto=proyecto, personal=personal)
-                    if created and notificar:
-                        from apps.core.services.email_service import enviar_email_equipo
-                        try:
-                            enviar_email_equipo(proyecto, personal)
-                            pe.notificado_email = True
-                            pe.save(update_fields=['notificado_email'])
-                        except Exception:
-                            pass
-                except Personal.DoesNotExist:
-                    continue
-
-        proyecto.asegurar_lider_en_equipo()
+        self._sincronizar_y_notificar_equipo(proyecto, equipo_ids, notificar, lider_anterior_id=lider_anterior_id)
         return proyecto
 
 class CambiarEstadoSerializer(serializers.Serializer):

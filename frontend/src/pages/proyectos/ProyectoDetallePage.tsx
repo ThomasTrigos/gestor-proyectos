@@ -23,9 +23,11 @@ import { RolPersonal } from '../../types';
 import { Crown, Activity } from 'lucide-react';
 import { kanbanApi } from '../../api/kanban';
 import ProyectoKanban from '../../components/kanban/ProyectoKanban';
+import { ProfesionalAssignmentSelect } from '../../components/kanban/ProfesionalAssignmentSelect';
 import { ProyectoHealthScoreTab } from '../../components/healthScore/ProyectoHealthScoreTab';
 import { HealthScorePromptModal } from '../../components/healthScore/HealthScorePromptModal';
 import { SnapshotFormModal } from '../../components/healthScore/SnapshotFormModal';
+import { PostReunionCierreModal, PostReunionTarget } from '../../components/reuniones/PostReunionCierreModal';
 
 
 export default function ProyectoDetallePage() {
@@ -80,11 +82,12 @@ export default function ProyectoDetallePage() {
   const [tareaFechaLimite, setTareaFechaLimite] = useState('');
   const [guardandoTarea, setGuardandoTarea] = useState(false);
 
-  // Estados para modal reactivo de salud
+  // Estados para modal reactivo de salud y cierre post-reunión
   const [promptSaludOpen, setPromptSaludOpen] = useState(false);
   const [motivoPrompt, setMotivoPrompt] = useState<'REUNION_COMPLETADA' | 'TAREA_ACTUALIZADA' | 'SEMANAL_PENDIENTE' | 'GENERAL'>('GENERAL');
   const [detallePrompt, setDetallePrompt] = useState<string>('');
   const [snapshotModalOpen, setSnapshotModalOpen] = useState(false);
+  const [cierreReunionTarget, setCierreReunionTarget] = useState<PostReunionTarget | null>(null);
 
   const fetchProyecto = async () => {
     try {
@@ -111,14 +114,21 @@ export default function ProyectoDetallePage() {
   };
 
   const handleToggleReunion = async (reunionId: string) => {
+    const previa = reuniones.find(r => r.id === reunionId);
     try {
-      await reunionesApi.completar(reunionId);
+      const res = await reunionesApi.completar(reunionId);
       invalidateAppCaches(['reuniones', 'calendario', 'proyectos']);
       await refetchDetalle();
-      if (isManagerOrHR) {
-        setMotivoPrompt('REUNION_COMPLETADA');
-        setDetallePrompt('Se marcó una reunión como finalizada. Puedes registrar o analizar su minuta.');
-        setPromptSaludOpen(true);
+      if (res?.completada && previa) {
+        setCierreReunionTarget({
+          id: previa.id,
+          titulo: previa.titulo,
+          proyectoId: id || null,
+          proyectoNombre: proyecto?.nombre || null,
+          acta: previa.acta || '',
+          resultado: previa.resultado || '',
+          compromisos: previa.compromisos || '',
+        });
       }
     } catch (error: any) {
       alert(error.response?.data?.error || 'Error al actualizar la reunión');
@@ -302,25 +312,13 @@ export default function ProyectoDetallePage() {
   // Personal disponible para agregar al equipo (que no esté ya asignado)
   const equipoActualIds = (proyecto.equipo_asignaciones || []).map((e: any) => String(e.personal_id || e.personal?.id || e.personal));
   const personalDisponible = personalList.filter(p => !equipoActualIds.includes(String(p.id)));
-
-  // Opciones de profesionales al crear tarea: RRHH/Gerente ven todo el personal; el Líder solo los involucrados en el proyecto
-  const opcionesProfesionalesTarea = isManagerOrHR
-    ? personalList.map(p => {
-        const pertenece = equipoActualIds.includes(String(p.id));
-        return {
-          value: p.id,
-          label: `${p.nombre} ${p.apellido} (${p.rol} - ${p.cargo}) ${pertenece ? '• [Equipo]' : '• [No miembro]'}`
-        };
-      })
-    : (proyecto.equipo_asignaciones || []).map((eq: any) => {
-        const pid = String(eq.personal_id || eq.personal?.id || eq.personal);
-        const nombre = eq.personal_nombre || (eq.personal ? `${eq.personal.nombre} ${eq.personal.apellido}` : 'Integrante');
-        const cargo = eq.personal_cargo || eq.personal?.cargo || 'Equipo';
-        return {
-          value: pid,
-          label: `${nombre} (${cargo})`
-        };
-      });
+  const equipoParaSelector = kanbanData?.equipo_proyecto || (proyecto.equipo_asignaciones || []).map((eq: any) => ({
+    id: String(eq.personal_id || eq.personal?.id || eq.personal),
+    nombre: eq.personal_nombre || eq.personal?.nombre || 'Integrante',
+    apellido: eq.personal?.apellido || '',
+    cargo: eq.personal_cargo || eq.personal?.cargo || 'Equipo',
+    es_lider: Boolean(eq.es_lider || (liderProyectoId && String(eq.personal_id || eq.personal?.id || eq.personal) === String(liderProyectoId))),
+  }));
 
   return (
     <div className="space-y-6">
@@ -539,6 +537,7 @@ export default function ProyectoDetallePage() {
               onActualizar={fetchProyecto}
               initialBoard={kanbanData}
               initialPersonalList={personalList}
+              proyectoEstadoActual={proyecto?.estado_actual?.estado || null}
             />
           </div>
         )}
@@ -1017,14 +1016,14 @@ export default function ProyectoDetallePage() {
             <label className="block text-sm font-medium text-gray-700 mb-1">
               Asignar a Profesional <span className="text-red-500">*</span>
             </label>
-            <Select
+            <ProfesionalAssignmentSelect
               value={tareaAsignadoA}
-              onChange={(e) => setTareaAsignadoA(e.target.value)}
-              options={[
-                { value: '', label: 'Seleccionar integrante del proyecto...' },
-                ...opcionesProfesionalesTarea
-              ]}
-              required
+              onChange={setTareaAsignadoA}
+              liderId={liderProyectoId ? String(liderProyectoId) : null}
+              equipoProyecto={equipoParaSelector}
+              personalList={personalList}
+              incluirNoMiembros={isManagerOrHR}
+              placeholder="Seleccionar integrante del proyecto..."
             />
             {isManagerOrHR && tareaAsignadoA && !equipoActualIds.includes(String(tareaAsignadoA)) && (
               <p className="text-xs text-indigo-700 bg-indigo-50 border border-indigo-200 p-2.5 rounded-md mt-2 flex items-center gap-1.5">
@@ -1134,6 +1133,19 @@ export default function ProyectoDetallePage() {
           />
         </>
       )}
+
+      <PostReunionCierreModal
+        isOpen={!!cierreReunionTarget}
+        onClose={() => setCierreReunionTarget(null)}
+        reunion={cierreReunionTarget}
+        isManagerOrHR={isManagerOrHR}
+        onSaved={() => fetchProyecto()}
+        onIrASnapshot={() => {
+          if (isManagerOrHR) {
+            setSnapshotModalOpen(true);
+          }
+        }}
+      />
     </div>
   );
 }

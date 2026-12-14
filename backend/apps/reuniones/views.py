@@ -164,7 +164,23 @@ class ReunionViewSet(viewsets.ModelViewSet):
         if not (user and (user.is_superuser or user.is_staff)):
             if not personal:
                 raise PermissionDenied("Perfil de personal no encontrado.")
-            if personal.rol == 'EMPLEADO':
+
+            campos_post_reunion = {'resultado', 'compromisos', 'acta'}
+            campos_enviados = set(serializer.validated_data.keys())
+            solo_cierre_post_reunion = bool(
+                instance.completada and campos_enviados and campos_enviados.issubset(campos_post_reunion)
+            )
+
+            if solo_cierre_post_reunion:
+                es_admin_o_dir = personal.rol in ['RRHH', 'GERENTE']
+                es_participante = instance.participantes_internos.filter(personal=personal).exists()
+                es_de_proyecto = instance.proyecto and (
+                    _es_lider_proyecto(instance.proyecto, personal)
+                    or instance.proyecto.equipo_asignaciones.filter(personal=personal).exists()
+                )
+                if not (es_admin_o_dir or es_participante or es_de_proyecto or instance.creado_por_id == personal.id):
+                    raise PermissionDenied("No tienes permiso para registrar el acta o evaluación de esta reunión.")
+            elif personal.rol == 'EMPLEADO':
                 if instance.creado_por_id != personal.id:
                     raise PermissionDenied(
                         "No puedes modificar ni arrastrar reuniones impuestas por otras personas."

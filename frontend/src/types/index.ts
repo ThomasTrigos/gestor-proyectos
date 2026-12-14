@@ -568,6 +568,7 @@ export interface KanbanColumnaConTareas {
 export interface KanbanBoardData {
   proyecto_id: string;
   proyecto_nombre: string;
+  estado_actual?: string | null;
   lider_proyecto?: {
     id: string;
     nombre: string;

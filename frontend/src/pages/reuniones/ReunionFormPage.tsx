@@ -59,7 +59,8 @@ export default function ReunionFormPage() {
     participantes_externos_datos: [] as ParticipanteExtForm[]
   });
 
-  // Estados para análisis de IA de transcripciones
+  // Estados para análisis de IA de transcripciones (habilitado post-reunión)
+  const [reunionCompletada, setReunionCompletada] = useState(false);
   const [archivoTranscripcion, setArchivoTranscripcion] = useState<File | null>(null);
   const [analizandoIA, setAnalizandoIA] = useState(false);
   const [proveedorIA, setProveedorIA] = useState<string>('AUTO');
@@ -133,6 +134,7 @@ export default function ReunionFormPage() {
             detalles: pe.detalles || '',
           })) || [];
 
+          setReunionCompletada(Boolean(r.completada));
           setFormData({
             proyecto: String(r.proyecto_id || (typeof r.proyecto === 'object' ? (r.proyecto as any)?.id : r.proyecto) || ''),
             titulo: r.titulo || '',
@@ -516,8 +518,10 @@ export default function ReunionFormPage() {
           );
         })()}
 
-        {/* Evaluación Manual del Resultado de la Reunión (Sin requerir IA) */}
-        <Card className="p-6 space-y-4">
+        {isEditing && reunionCompletada ? (
+          <>
+            {/* Evaluación Manual del Resultado de la Reunión (Sin requerir IA) */}
+            <Card className="p-6 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b pb-2">
             <div>
               <h2 className="text-lg font-semibold text-gray-800">
@@ -702,6 +706,12 @@ export default function ReunionFormPage() {
             }));
           }}
         />
+          </>
+        ) : (
+          <div className="p-4 bg-indigo-50/60 border border-indigo-100 rounded-xl text-xs text-indigo-800">
+            💡 La evaluación de resultados (<em>¿Cómo fue la reunión?</em>), compromisos y el <strong>Acta / Transcripción</strong> se solicitarán al confirmar que la reunión finalizó.
+          </div>
+        )}
 
         <div className="flex justify-end gap-4">
           <Button type="button" onClick={() => navigate('/reuniones')} variant="secondary">

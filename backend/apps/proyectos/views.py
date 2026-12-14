@@ -283,9 +283,9 @@ class ProyectoViewSet(viewsets.ModelViewSet):
 
         notificar = request.data.get('notificar', True)
         if notificar:
-            from apps.core.services.email_service import enviar_email_equipo
+            from apps.core.services.email_service import enviar_email_equipo, despachar_en_background
             try:
-                enviar_email_equipo(proyecto, personal)
+                despachar_en_background(enviar_email_equipo, proyecto, personal, es_lider=es_lider)
                 equipo.notificado_email = True
                 equipo.save(update_fields=['notificado_email'])
             except Exception:
@@ -309,20 +309,30 @@ class ProyectoViewSet(viewsets.ModelViewSet):
         except Personal.DoesNotExist:
             return Response({'error': 'Personal no encontrado'}, status=404)
 
+        lider_anterior_id = proyecto.lider_proyecto_id
         # Quitar marca de líder anterior en el equipo
         proyecto.equipo_asignaciones.update(es_lider=False)
         # Asignar o actualizar al nuevo líder
-        equipo, _ = ProyectoEquipo.objects.get_or_create(proyecto=proyecto, personal=personal)
+        equipo, created = ProyectoEquipo.objects.get_or_create(proyecto=proyecto, personal=personal)
         equipo.es_lider = True
         equipo.save(update_fields=['es_lider'])
 
         proyecto.lider_proyecto = personal
         proyecto.save(update_fields=['lider_proyecto'])
 
+        if request.data.get('notificar', True) and (created or lider_anterior_id != personal.id):
+            from apps.core.services.email_service import enviar_email_equipo, despachar_en_background
+            try:
+                despachar_en_background(enviar_email_equipo, proyecto, personal, es_lider=True)
+                equipo.notificado_email = True
+                equipo.save(update_fields=['notificado_email'])
+            except Exception:
+                pass
+
         return Response({
             'ok': True,
             'mensaje': f'{personal.nombre} {personal.apellido} ha sido designado como Líder del Proyecto {proyecto.nombre}.',
-            'proyecto': ProyectoSerializer(proyecto).data
+            'proyecto': ProyectoSerializer(proyecto, context={'request': request}).data
         })
 
     @action(detail=True, methods=['post'])
@@ -410,9 +420,15 @@ class ProyectoViewSet(viewsets.ModelViewSet):
                 'es_lider': True,
             }
 
+        estado_actual_val = None
+        if (user and (user.is_superuser or user.is_staff)) or (personal and personal.rol in ['RRHH', 'GERENTE']):
+            est_actual_obj = proyecto.estados.first()
+            estado_actual_val = est_actual_obj.estado if est_actual_obj else 'OPORTUNIDAD'
+
         return {
             'proyecto_id': str(proyecto.id),
             'proyecto_nombre': proyecto.nombre,
+            'estado_actual': estado_actual_val,
             'lider_proyecto': lider_info,
             'puede_editar_columnas': False,
             'puede_crear_tareas': es_lider_o_admin,
@@ -532,28 +548,54 @@ class ProyectoViewSet(viewsets.ModelViewSet):
         except ColumnaKanban.DoesNotExist:
             return Response({'error': 'La columna destino no pertenece a este proyecto'}, status=404)
 
-        tarea.columna_kanban = columna_dest
         try:
-            tarea.orden_en_columna = int(nuevo_orden)
+            orden_idx = max(0, int(nuevo_orden))
         except (ValueError, TypeError):
-            tarea.orden_en_columna = 0
+            orden_idx = 0
 
-        # Si la columna tiene mapeado un estado de tarea, sincronizarlo automáticamente
-        if columna_dest.estado_asociado:
-            tarea.estado = columna_dest.estado_asociado
-            from django.utils import timezone
-            if columna_dest.estado_asociado == 'COMPLETADA':
-                if not tarea.fecha_completada:
-                    tarea.fecha_completada = timezone.now()
-            elif columna_dest.estado_asociado == 'EN_PROGRESO':
-                if not tarea.fecha_inicio_trabajo:
-                    tarea.fecha_inicio_trabajo = timezone.now()
-                tarea.fecha_completada = None
-            elif columna_dest.estado_asociado == 'PENDIENTE':
-                tarea.fecha_completada = None
+        # Si la columna tiene mapeado un estado de tarea (o deducirlo por nombre), sincronizarlo automáticamente
+        estado_destino = columna_dest.estado_asociado
+        if not estado_destino:
+            nombre_lower = (columna_dest.nombre or '').lower()
+            if 'complet' in nombre_lower or 'finaliz' in nombre_lower:
+                estado_destino = 'COMPLETADA'
+            elif 'progreso' in nombre_lower or 'revis' in nombre_lower or 'curso' in nombre_lower:
+                estado_destino = 'EN_PROGRESO'
+            else:
+                estado_destino = 'PENDIENTE'
 
-        tarea.save()
+        tarea.columna_kanban = columna_dest
+        tarea.estado = estado_destino
+        if estado_destino == 'COMPLETADA':
+            if not tarea.fecha_completada:
+                tarea.fecha_completada = timezone.now()
+        elif estado_destino == 'EN_PROGRESO':
+            if not tarea.fecha_inicio_trabajo:
+                tarea.fecha_inicio_trabajo = timezone.now()
+            tarea.fecha_completada = None
+        elif estado_destino == 'PENDIENTE':
+            tarea.fecha_completada = None
 
+        # Reindexar orden_en_columna en la columna destino para persistencia determinista tras recargas
+        hermanas = list(
+            Tarea.objects.filter(proyecto=proyecto, columna_kanban=columna_dest)
+            .exclude(id=tarea.id)
+            .order_by('orden_en_columna', '-created_at')
+        )
+        orden_acotado = min(orden_idx, len(hermanas))
+        hermanas.insert(orden_acotado, tarea)
+
+        campos_tarea = ['columna_kanban', 'orden_en_columna', 'estado', 'fecha_completada', 'fecha_inicio_trabajo']
+        tarea.orden_en_columna = orden_acotado
+        tarea.save(update_fields=campos_tarea)
+
+        a_reordenar = []
+        for idx, item in enumerate(hermanas):
+            if item.id != tarea.id and item.orden_en_columna != idx:
+                item.orden_en_columna = idx
+                a_reordenar.append(item)
+        if a_reordenar:
+            Tarea.objects.bulk_update(a_reordenar, ['orden_en_columna'])
 
         return Response({
             'ok': True,

@@ -9,17 +9,20 @@ import { personalApi } from '../../api/personal';
 import client from '../../api/client';
 import { invalidateAppCaches } from '../../api/queryClient';
 import { useAuth } from '../../hooks/useAuth';
-import { 
-  KanbanBoardData, KanbanColumnaConTareas, Tarea, PrioridadTarea, 
-  PRIORIDAD_COLORS, PRIORIDAD_LABELS, Personal, RolPersonal,
-  ESTADO_PROYECTO_COLORS, ESTADO_PROYECTO_LABELS, EstadoProyectoEnum
+import {
+  KanbanBoardData, Tarea, PrioridadTarea,
+  PRIORIDAD_COLORS, PRIORIDAD_LABELS, Personal,
+  ESTADO_PROYECTO_COLORS, ESTADO_PROYECTO_LABELS, EstadoProyectoEnum,
+  ESTADO_TAREA_LABELS, EstadoTarea
 } from '../../types';
+import { ProfesionalAssignmentSelect } from './ProfesionalAssignmentSelect';
 
 interface ProyectoKanbanProps {
   proyectoId: string;
   onActualizar?: () => void;
   initialBoard?: KanbanBoardData | null;
   initialPersonalList?: Personal[];
+  proyectoEstadoActual?: string | null;
 }
 
 const COLOR_CLASSES: Record<string, { border: string; bg: string; text: string; headerBg: string }> = {
@@ -38,12 +41,14 @@ export const ProyectoKanban: React.FC<ProyectoKanbanProps> = ({
   onActualizar,
   initialBoard,
   initialPersonalList,
+  proyectoEstadoActual,
 }) => {
   const { user } = useAuth();
-  const isManagerOrHR = user?.rol === RolPersonal.RRHH || user?.rol === RolPersonal.GERENTE;
+  const isManagerOrHR = user?.rol === 'RRHH' || user?.rol === 'GERENTE';
   const [board, setBoard] = useState<KanbanBoardData | null>(initialBoard ?? null);
   const [loading, setLoading] = useState(initialBoard === undefined);
   const [error, setError] = useState<string | null>(null);
+  const [errorMovimiento, setErrorMovimiento] = useState<string | null>(null);
   const [mensaje, setMensaje] = useState<string | null>(null);
 
   // Filtros
@@ -106,6 +111,8 @@ export const ProyectoKanban: React.FC<ProyectoKanbanProps> = ({
     if (source.droppableId === destination.droppableId && source.index === destination.index) return;
     if (!board) return;
 
+    setErrorMovimiento(null);
+
     // Clonar columnas para actualización optimista
     const columnasNuevas = board.columnas.map(col => ({
       ...col,
@@ -117,19 +124,29 @@ export const ProyectoKanban: React.FC<ProyectoKanbanProps> = ({
 
     if (!colOrigen || !colDestino) return;
 
-    // Quitar tarea del origen
-    const [tareaMovida] = colOrigen.tareas.splice(source.index, 1);
+    // Buscar siempre por draggableId para no fallar cuando hay filtros activos
+    const realSourceIndex = colOrigen.tareas.findIndex(t => t.id === draggableId);
+    if (realSourceIndex === -1) return;
+
+    const [tareaMovida] = colOrigen.tareas.splice(realSourceIndex, 1);
     if (!tareaMovida) return;
 
-    // Actualizar datos de la tarea optimista
+    const estadoInferido = (() => {
+      if (colDestino.estado_asociado) return colDestino.estado_asociado;
+      const nom = (colDestino.nombre || '').toLowerCase();
+      if (nom.includes('complet') || nom.includes('finaliz')) return 'COMPLETADA';
+      if (nom.includes('progreso') || nom.includes('revis') || nom.includes('curso')) return 'EN_PROGRESO';
+      return 'PENDIENTE';
+    })();
+
     const tareaActualizada: Tarea = {
       ...tareaMovida,
       columna_kanban: colDestino.id,
-      estado: (colDestino.estado_asociado as any) || tareaMovida.estado
+      estado: estadoInferido as any
     };
 
-    // Insertar en destino
-    colDestino.tareas.splice(destination.index, 0, tareaActualizada);
+    const destInsertIdx = Math.min(destination.index, colDestino.tareas.length);
+    colDestino.tareas.splice(destInsertIdx, 0, tareaActualizada);
 
     setBoard({
       ...board,
@@ -137,12 +154,18 @@ export const ProyectoKanban: React.FC<ProyectoKanbanProps> = ({
     });
 
     try {
-      await kanbanApi.moverTarjeta(proyectoId, draggableId, destination.droppableId, destination.index);
-      invalidateAppCaches(['tareas', 'calendario']);
+      const resMove = await kanbanApi.moverTarjeta(proyectoId, draggableId, destination.droppableId, destInsertIdx);
+      invalidateAppCaches(['tareas', 'calendario', 'proyectos']);
+      setMensaje(`Tarea movida a "${colDestino.nombre}" (${resMove?.estado_label || 'Estado guardado'}).`);
       if (onActualizar) onActualizar();
-    } catch (err) {
+    } catch (err: any) {
       console.error('Error al persistir movimiento en backend:', err);
-      // Revertir recargando
+      const errMsg =
+        err?.response?.data?.error ||
+        err?.response?.data?.detail ||
+        'No se pudo guardar el cambio de estado al mover la tarjeta.';
+      setErrorMovimiento(errMsg);
+      setMensaje(null);
       cargarTablero();
     }
   };
@@ -152,7 +175,7 @@ export const ProyectoKanban: React.FC<ProyectoKanbanProps> = ({
     setTareaDescripcion('');
     setTareaAsignadoA('');
     setTareaPrioridad('MEDIA');
-    setTareaEstadoProyecto('TRABAJANDO');
+    setTareaEstadoProyecto(proyectoEstadoActual || board?.estado_actual || 'TRABAJANDO');
     setTareaFechaInicio('');
     setTareaFechaLimite('');
     const defaultCol = columnaId || (board?.columnas[0]?.id || '');
@@ -274,6 +297,22 @@ export const ProyectoKanban: React.FC<ProyectoKanbanProps> = ({
         </div>
       </div>
 
+      {errorMovimiento && (
+        <div className="bg-rose-50 border border-rose-200 text-rose-800 px-4 py-2.5 rounded-lg flex items-center justify-between gap-2 text-xs font-medium animate-fade-in">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+            <span>{errorMovimiento}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setErrorMovimiento(null)}
+            className="text-rose-500 hover:text-rose-700 font-bold cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
       {mensaje && (
         <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 px-4 py-2.5 rounded-lg flex items-center gap-2 text-xs font-medium animate-fade-in">
           <CheckCircle2 className="w-4 h-4 text-emerald-600" />
@@ -326,22 +365,39 @@ export const ProyectoKanban: React.FC<ProyectoKanbanProps> = ({
                           Sin tarjetas en esta columna
                         </div>
                       ) : (
-                        tareasFiltradas.map((tarea, index) => (
-                          <Draggable key={tarea.id} draggableId={tarea.id} index={index}>
+                        tareasFiltradas.map((tarea, index) => {
+                          const asignadoId = typeof tarea.asignado_a === 'object' ? (tarea.asignado_a as any)?.id : tarea.asignado_a;
+                          const puedeMover = Boolean(board.puede_crear_tareas || (user?.id && String(asignadoId) === String(user.id)));
+                          return (
+                          <Draggable key={tarea.id} draggableId={tarea.id} index={index} isDragDisabled={!puedeMover}>
                             {(dragProvided, dragSnapshot) => (
                               <div
                                 ref={dragProvided.innerRef}
                                 {...dragProvided.draggableProps}
                                 {...dragProvided.dragHandleProps}
-                                className={`bg-white p-3 rounded-lg border border-gray-200 shadow-sm transition hover:shadow-md cursor-grab active:cursor-grabbing ${
+                                title={puedeMover ? 'Arrastra para cambiar de columna y estado' : 'Solo el profesional asignado, el Líder, Gerencia o RRHH pueden mover esta tarjeta'}
+                                className={`bg-white p-3 rounded-lg border border-gray-200 shadow-sm transition ${
+                                  puedeMover
+                                    ? 'hover:shadow-md cursor-grab active:cursor-grabbing'
+                                    : 'opacity-90 cursor-not-allowed'
+                                } ${
                                   dragSnapshot.isDragging ? 'shadow-xl ring-2 ring-indigo-500 rotate-1' : ''
                                 }`}
                               >
                                 {/* Header Tarjeta: Prioridad y Etapa */}
                                 <div className="flex items-center justify-between mb-1.5 gap-1 flex-wrap">
-                                  <div className="flex items-center gap-1">
+                                  <div className="flex items-center gap-1 flex-wrap">
                                     <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${PRIORIDAD_COLORS[tarea.prioridad as PrioridadTarea] || 'bg-gray-100'}`}>
                                       {PRIORIDAD_LABELS[tarea.prioridad as PrioridadTarea] || tarea.prioridad}
+                                    </span>
+                                    <span className={`text-[9px] font-semibold px-1.5 py-0.5 rounded border ${
+                                      tarea.estado === 'COMPLETADA'
+                                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                        : tarea.estado === 'EN_PROGRESO'
+                                        ? 'bg-blue-50 text-blue-700 border-blue-200'
+                                        : 'bg-slate-50 text-slate-600 border-slate-200'
+                                    }`}>
+                                      {ESTADO_TAREA_LABELS[tarea.estado as EstadoTarea] || tarea.estado}
                                     </span>
                                     {tarea.estado_proyecto && (
                                       <span className={`text-[9px] font-semibold px-1.5 py-0.5 rounded border ${
@@ -389,7 +445,8 @@ export const ProyectoKanban: React.FC<ProyectoKanbanProps> = ({
                               </div>
                             )}
                           </Draggable>
-                        ))
+                          );
+                        })
                       )}
                       {provided.placeholder}
                     </div>
@@ -513,19 +570,15 @@ export const ProyectoKanban: React.FC<ProyectoKanbanProps> = ({
                 <label className="block text-xs font-semibold text-gray-700 mb-1">
                   Asignar a Profesional <span className="text-red-500">*</span>
                 </label>
-                <select
-                  required
+                <ProfesionalAssignmentSelect
                   value={tareaAsignadoA}
-                  onChange={(e) => setTareaAsignadoA(e.target.value)}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 bg-white"
-                >
-                  <option value="">Seleccione un integrante...</option>
-                  {(isManagerOrHR ? personalList : (board?.equipo_proyecto || [])).map(p => (
-                    <option key={p.id} value={p.id}>
-                      {p.nombre} {p.apellido} ({p.cargo})
-                    </option>
-                  ))}
-                </select>
+                  onChange={setTareaAsignadoA}
+                  liderId={board?.lider_proyecto?.id}
+                  equipoProyecto={board?.equipo_proyecto || []}
+                  personalList={personalList}
+                  incluirNoMiembros={isManagerOrHR}
+                  placeholder="Seleccione un integrante..."
+                />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

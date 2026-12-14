@@ -137,11 +137,24 @@ class TareaViewSet(viewsets.ModelViewSet):
                 if cambio_inicio or cambio_limite:
                     raise PermissionDenied("No puedes reprogramar fechas de una tarea impuesta por otra persona.")
 
+    def _notificar_asignacion_tarea(self, tarea):
+        from apps.core.services.email_service import enviar_email_tarea, despachar_en_background
+        from apps.core.services.icalendar_service import generar_ics_tarea
+        if not tarea.asignado_a:
+            return
+        try:
+            ics_content = generar_ics_tarea(tarea)
+            despachar_en_background(enviar_email_tarea, tarea, ics_content)
+            tarea.notificado_email = True
+            tarea.notificado_icalendar = True
+            tarea.save(update_fields=['notificado_email', 'notificado_icalendar'])
+        except Exception:
+            pass
+
     def perform_create(self, serializer):
         from apps.core.middleware import get_current_user
         from apps.core.signals import get_personal_from_user
-        from apps.core.services.email_service import enviar_email_tarea
-        from apps.core.services.icalendar_service import generar_ics_tarea
+        from apps.core.services.email_service import enviar_email_equipo, despachar_en_background
         from apps.proyectos.models import ProyectoEquipo
         from apps.proyectos.views import asegurar_columnas_kanban
 
@@ -156,11 +169,18 @@ class TareaViewSet(viewsets.ModelViewSet):
 
         # 1. Si la tarea pertenece a un proyecto y tiene un asignado, auto-incorporarlo al equipo del proyecto
         if tarea.proyecto and tarea.asignado_a:
-            ProyectoEquipo.objects.get_or_create(
+            pe, pe_created = ProyectoEquipo.objects.get_or_create(
                 proyecto=tarea.proyecto,
                 personal=tarea.asignado_a,
                 defaults={'es_lider': False}
             )
+            if pe_created:
+                try:
+                    despachar_en_background(enviar_email_equipo, tarea.proyecto, tarea.asignado_a)
+                    pe.notificado_email = True
+                    pe.save(update_fields=['notificado_email'])
+                except Exception:
+                    pass
 
         # 2. Vincular directamente al tablero Kanban
         if tarea.proyecto:
@@ -173,21 +193,15 @@ class TareaViewSet(viewsets.ModelViewSet):
                     tarea.save(update_fields=['columna_kanban'])
 
         # 3. Notificaciones por email e iCalendar (en segundo plano para respuesta inmediata)
-        try:
-            from apps.core.services.email_service import despachar_en_background
-            ics_content = generar_ics_tarea(tarea)
-            despachar_en_background(enviar_email_tarea, tarea, ics_content)
-            tarea.notificado_email = True
-            tarea.notificado_icalendar = True
-            tarea.save(update_fields=['notificado_email', 'notificado_icalendar'])
-        except Exception:
-            pass
+        self._notificar_asignacion_tarea(tarea)
 
     def perform_update(self, serializer):
+        from apps.core.services.email_service import enviar_email_equipo, despachar_en_background
         from apps.proyectos.models import ProyectoEquipo
         from apps.proyectos.views import asegurar_columnas_kanban
 
         instance = serializer.instance
+        asignado_anterior_id = instance.asignado_a_id
         proyecto_dest = serializer.validated_data.get('proyecto', instance.proyecto)
         asignado_dest = serializer.validated_data.get('asignado_a', instance.asignado_a)
         # Si es EMPLEADO también validar sobre el proyecto origen de la tarea
@@ -199,11 +213,18 @@ class TareaViewSet(viewsets.ModelViewSet):
 
         # 1. Si la tarea pertenece a un proyecto y tiene un asignado, auto-incorporarlo al equipo del proyecto
         if tarea.proyecto and tarea.asignado_a:
-            ProyectoEquipo.objects.get_or_create(
+            pe, pe_created = ProyectoEquipo.objects.get_or_create(
                 proyecto=tarea.proyecto,
                 personal=tarea.asignado_a,
                 defaults={'es_lider': False}
             )
+            if pe_created:
+                try:
+                    despachar_en_background(enviar_email_equipo, tarea.proyecto, tarea.asignado_a)
+                    pe.notificado_email = True
+                    pe.save(update_fields=['notificado_email'])
+                except Exception:
+                    pass
 
         # 2. Vincular directamente al tablero Kanban si no tiene o pertenece a otro proyecto
         if tarea.proyecto:
@@ -214,6 +235,10 @@ class TareaViewSet(viewsets.ModelViewSet):
                 if col_match:
                     tarea.columna_kanban = col_match
                     tarea.save(update_fields=['columna_kanban'])
+
+        # 3. Si cambió el profesional asignado, notificar por email al nuevo responsable
+        if tarea.asignado_a_id and tarea.asignado_a_id != asignado_anterior_id:
+            self._notificar_asignacion_tarea(tarea)
 
 class TareaConfirmacionView(viewsets.ViewSet):
     permission_classes = []

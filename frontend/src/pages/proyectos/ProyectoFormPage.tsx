@@ -65,7 +65,7 @@ export default function ProyectoFormPage() {
             fecha_fin_estimada: proj.fecha_fin_estimada || '',
             notas: proj.notas || '',
             equipo_ids: assignedIds,
-            notificar_equipo: false
+            notificar_equipo: true
           });
         }
       } catch (error) {

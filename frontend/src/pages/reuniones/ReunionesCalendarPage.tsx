@@ -26,6 +26,8 @@ import { financiacionApi } from '../../api/financiacion';
 import Card from '../../components/ui/Card';
 import Button from '../../components/ui/Button';
 import LoadingSpinner from '../../components/ui/LoadingSpinner';
+import { PostReunionCierreModal, PostReunionTarget } from '../../components/reuniones/PostReunionCierreModal';
+import { SnapshotFormModal } from '../../components/healthScore/SnapshotFormModal';
 import { formatDate } from '../../utils/formatters';
 import {
   ChevronLeft,
@@ -199,6 +201,8 @@ const ReunionesCalendarPage: React.FC = () => {
   const [selectedDateKey, setSelectedDateKey] = useState<string | null>(null);
   const [modalTab, setModalTab] = useState<'agenda' | 'recordatorio' | 'tarea'>('agenda');
   const [actionMessage, setActionMessage] = useState<{ type: 'success' | 'error' | 'warning'; text: string } | null>(null);
+  const [cierreReunionTarget, setCierreReunionTarget] = useState<PostReunionTarget | null>(null);
+  const [snapshotReunionTarget, setSnapshotReunionTarget] = useState<{ proyectoId: string; proyectoNombre: string } | null>(null);
 
   // Form State: Recordatorio
   const [recTitulo, setRecTitulo] = useState('');
@@ -1684,8 +1688,20 @@ const ReunionesCalendarPage: React.FC = () => {
                                       ),
                                     }));
                                     try {
-                                      await reunionesApi.completar(r.id);
-                                      invalidateAppCaches(['reuniones']);
+                                      const res = await reunionesApi.completar(r.id);
+                                      invalidateAppCaches(['reuniones', 'calendario', 'proyectos']);
+                                      if (res?.completada) {
+                                        const projId = typeof r.proyecto === 'object' ? (r.proyecto as any)?.id : (r.proyecto_id || r.proyecto || null);
+                                        setCierreReunionTarget({
+                                          id: r.id,
+                                          titulo: r.titulo,
+                                          proyectoId: projId,
+                                          proyectoNombre: (r as any).proyecto_nombre || null,
+                                          acta: r.acta || '',
+                                          resultado: r.resultado || '',
+                                          compromisos: r.compromisos || '',
+                                        });
+                                      }
                                     } catch (err: any) {
                                       if (prevSnap) queryClient.setQueryData(calendarQueryKey, prevSnap);
                                       alert(err.response?.data?.error || 'No se pudo actualizar el estado de la reunión');
@@ -2444,6 +2460,35 @@ const ReunionesCalendarPage: React.FC = () => {
             </div>
           </div>
         </div>
+      )}
+
+      <PostReunionCierreModal
+        isOpen={!!cierreReunionTarget}
+        onClose={() => setCierreReunionTarget(null)}
+        reunion={cierreReunionTarget}
+        isManagerOrHR={isManagerOrHR}
+        onSaved={() => invalidateAppCaches(['reuniones', 'calendario', 'proyectos'])}
+        onIrASnapshot={(target) => {
+          if (isManagerOrHR && target.proyectoId) {
+            setSnapshotReunionTarget({
+              proyectoId: target.proyectoId,
+              proyectoNombre: target.proyectoNombre || 'Proyecto',
+            });
+          }
+        }}
+      />
+
+      {snapshotReunionTarget && (
+        <SnapshotFormModal
+          isOpen={!!snapshotReunionTarget}
+          onClose={() => setSnapshotReunionTarget(null)}
+          proyectoId={snapshotReunionTarget.proyectoId}
+          proyectoNombre={snapshotReunionTarget.proyectoNombre}
+          onSuccess={() => {
+            setSnapshotReunionTarget(null);
+            invalidateAppCaches(['proyectos', 'reuniones', 'calendario']);
+          }}
+        />
       )}
     </div>
   );

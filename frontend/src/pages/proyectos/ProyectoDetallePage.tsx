@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import React, { useState, useEffect } from 'react';
+import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { proyectosApi } from '../../api/proyectos';
 import { tareasApi } from '../../api/tareas';
@@ -33,6 +33,7 @@ import { PostReunionCierreModal, PostReunionTarget } from '../../components/reun
 export default function ProyectoDetallePage() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { user } = useAuth();
   const isRRHH = user?.rol === RolPersonal.RRHH;
   const isManagerOrHR = isRRHH || user?.rol === RolPersonal.GERENTE;
@@ -53,7 +54,25 @@ export default function ProyectoDetallePage() {
   const financiacion = detalleData?.financiacion ?? [];
   const personalList = detalleData?.personal ?? [];
   const kanbanData = detalleData?.kanban ?? null;
-  const [activeTab, setActiveTab] = useState('kanban'); // kanban, tareas, equipo, reuniones, financiacion, historial
+  const tabParam = searchParams.get('tab');
+  const tabsPermitidos = isManagerOrHR
+    ? ['kanban', 'tareas', 'equipo', 'reuniones', 'financiacion', 'historial', 'health_score']
+    : ['kanban', 'tareas', 'equipo', 'reuniones'];
+  const [activeTab, setActiveTabState] = useState(
+    tabParam && tabsPermitidos.includes(tabParam) ? tabParam : 'kanban'
+  );
+
+  useEffect(() => {
+    const p = searchParams.get('tab');
+    if (p && tabsPermitidos.includes(p)) {
+      setActiveTabState(p);
+    }
+  }, [searchParams, isManagerOrHR]);
+
+  const setActiveTab = (tab: string) => {
+    setActiveTabState(tab);
+    setSearchParams(tab === 'kanban' ? {} : { tab }, { replace: true });
+  };
 
   // Modales
   const [modalEstadoOpen, setModalEstadoOpen] = useState(false);
@@ -746,17 +765,34 @@ export default function ProyectoDetallePage() {
           </div>
         )}
 
-        {activeTab === 'financiacion' && (
+        {activeTab === 'financiacion' && isManagerOrHR && (
           <div className="p-6">
+            {isRRHH && (
+              <div className="flex justify-end mb-4">
+                <Link to={`/financiacion/nueva?proyecto=${id}`}>
+                  <Button variant="primary">+ Registrar Financiación</Button>
+                </Link>
+              </div>
+            )}
             {financiacion.length > 0 ? financiacion.map(f => (
               <div key={f.id} className="mb-4 border border-gray-200 rounded-lg p-5 bg-gray-50">
-                <div className="flex justify-between items-center">
+                <div className="flex justify-between items-center gap-3 flex-wrap">
                   <h4 className="font-bold text-xl text-gray-900">
                     {f.moneda} {f.monto_total?.toLocaleString('es-ES', { minimumFractionDigits: 2 })}
                   </h4>
-                  <span className="px-3 py-1 bg-blue-100 text-blue-800 rounded-full text-xs font-semibold">
-                    {f.forma_pago}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="px-3 py-1 bg-blue-100 text-blue-800 rounded-full text-xs font-semibold">
+                      {f.forma_pago}
+                    </span>
+                    {isRRHH && (
+                      <Link
+                        to={`/financiacion/${f.id}/editar`}
+                        className="px-3 py-1 bg-white border border-gray-300 text-gray-700 hover:bg-gray-100 rounded-lg text-xs font-semibold"
+                      >
+                        Editar Plan
+                      </Link>
+                    )}
+                  </div>
                 </div>
                 {f.cantidad_cuotas && <p className="text-sm text-gray-700 mt-2 font-medium">Plan de {f.cantidad_cuotas} cuotas</p>}
                 {f.detalle_entregables && <p className="text-sm text-gray-600 mt-2"><strong>Entregables:</strong> {f.detalle_entregables}</p>}

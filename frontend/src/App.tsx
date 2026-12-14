@@ -20,6 +20,7 @@ const PersonalFormPage = lazy(() => import('./pages/personal/PersonalFormPage'))
 const ProyectosListPage = lazy(() => import('./pages/proyectos/ProyectosListPage'));
 const ProyectoFormPage = lazy(() => import('./pages/proyectos/ProyectoFormPage'));
 const ProyectoDetallePage = lazy(() => import('./pages/proyectos/ProyectoDetallePage'));
+const IndicadoresPage = lazy(() => import('./pages/indicadores/IndicadoresPage'));
 const TareasListPage = lazy(() => import('./pages/tareas/TareasListPage'));
 const TareaFormPage = lazy(() => import('./pages/tareas/TareaFormPage'));
 const TareaConfirmacionPage = lazy(() => import('./pages/tareas/TareaConfirmacionPage'));
@@ -72,6 +73,7 @@ function AppRoutes() {
             <Route path="/proyectos" element={<ProyectosListPage />} />
             <Route path="/proyectos/:id" element={<ProyectoDetallePage />} />
             <Route path="/proyectos/:id/kanban" element={<ProyectoKanbanPage />} />
+            <Route path="/indicadores" element={<IndicadoresPage />} />
             <Route path="/reuniones" element={<ReunionesListPage />} />
             <Route path="/reuniones/nueva" element={<ReunionFormPage />} />
             <Route path="/reuniones/:id/editar" element={<ReunionFormPage />} />

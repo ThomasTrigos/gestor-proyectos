@@ -44,6 +44,7 @@ export interface ProximaReunion {
 export interface CargaTrabajo {
   personal_id: string;
   nombre: string;
+  apellido?: string;
   proyectos_activos: number;
   tareas_pendientes: number;
   tareas_vencidas: number;

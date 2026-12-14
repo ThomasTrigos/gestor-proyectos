@@ -112,6 +112,7 @@ interface TableroTareasProps {
   tareas: Tarea[];
   agrupacion: ModoAgrupacion;
   onCompletar: (id: string) => void;
+  onEditarFecha?: (tarea: Tarea) => void;
   completandoId: string | null;
   isRRHH: boolean;
   isGerente: boolean;
@@ -131,6 +132,7 @@ export const TableroTareas: React.FC<TableroTareasProps> = ({
   tareas,
   agrupacion,
   onCompletar,
+  onEditarFecha,
   completandoId,
   isRRHH,
   isGerente,
@@ -367,14 +369,26 @@ export const TableroTareas: React.FC<TableroTareasProps> = ({
                             </button>
                           )}
 
-                          <div className="flex items-center gap-2 ml-auto">
+                          <div className="flex items-center gap-1.5 ml-auto">
+                            {(isRRHH || isGerente) && onEditarFecha && (
+                              <button
+                                type="button"
+                                onClick={() => onEditarFecha(tarea)}
+                                className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold rounded bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-200 cursor-pointer"
+                                title="Editar fecha de inicio / límite"
+                              >
+                                <Calendar className="w-3.5 h-3.5" />
+                                <span>Fecha</span>
+                              </button>
+                            )}
                             {(isRRHH || isGerente) && (
                               <Link
                                 to={`/tareas/${tarea.id}/editar`}
-                                className="text-indigo-600 hover:text-indigo-900 font-semibold text-xs flex items-center gap-1"
+                                className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold rounded bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200"
+                                title="Cambiar datos de la tarea"
                               >
                                 <Edit3 className="w-3.5 h-3.5" />
-                                <span>Editar</span>
+                                <span>Datos</span>
                               </Link>
                             )}
                             <Link

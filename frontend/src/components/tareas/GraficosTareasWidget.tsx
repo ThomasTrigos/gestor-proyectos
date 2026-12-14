@@ -6,11 +6,12 @@ import {
 } from 'recharts';
 import { Tarea, PrioridadTarea, EstadoTarea, PRIORIDAD_LABELS, ESTADO_TAREA_LABELS } from '../../types';
 import { getEstadoPlazo, EstadoPlazo, ESTADO_PLAZO_CONFIG } from './TableroTareas';
+import { TareasGrupoModal } from './TareasGrupoModal';
 import { formatDate } from '../../utils/formatters';
 import { 
   BarChart3, LineChart as LineChartIcon, PieChart as PieChartIcon, 
-  SlidersHorizontal, Calendar, Layers, Clock, CheckCircle2, 
-  AlertTriangle, Filter, ChevronDown, ChevronUp, Sparkles, BarChart2
+  SlidersHorizontal, Calendar, Layers,
+  ChevronDown, ChevronUp, BarChart2, MousePointerClick
 } from 'lucide-react';
 
 export type TipoGrafico = 'bar' | 'line' | 'histogram' | 'pie';
@@ -20,6 +21,7 @@ export type DimensionDato = 'plazo' | 'prioridad' | 'kanban' | 'evolucion' | 're
 export interface ChartItem {
   name: string;
   value: number;
+  groupKey?: string;
   cantidad?: number;
   color?: string;
   rawDate?: string;
@@ -34,15 +36,21 @@ export interface ChartItem {
 interface GraficosTareasWidgetProps {
   tareas: Tarea[];
   hoyStr: string;
+  onEditarFecha?: (tarea: Tarea) => void;
 }
 
-export const GraficosTareasWidget: React.FC<GraficosTareasWidgetProps> = ({ tareas, hoyStr }) => {
+export const GraficosTareasWidget: React.FC<GraficosTareasWidgetProps> = ({ tareas, hoyStr, onEditarFecha }) => {
   const [abierto, setAbierto] = useState(true);
   const [tipoGrafico, setTipoGrafico] = useState<TipoGrafico>('bar');
   const [dimension, setDimension] = useState<DimensionDato>('plazo');
   const [intervalo, setIntervalo] = useState<TipoIntervalo>('30d');
   const [fechaDesdePersonalizada, setFechaDesdePersonalizada] = useState('');
   const [fechaHastaPersonalizada, setFechaHastaPersonalizada] = useState('');
+  const [grupoSeleccionado, setGrupoSeleccionado] = useState<{
+    titulo: string;
+    subtitulo: string;
+    tareas: Tarea[];
+  } | null>(null);
 
   // 1. Calcular el rango de fechas del intervalo
   const { fechaInicio, fechaFin, intervaloLabel } = useMemo(() => {
@@ -174,6 +182,7 @@ export const GraficosTareasWidget: React.FC<GraficosTareasWidgetProps> = ({ tare
 
       return bins.map(b => ({
         name: b.name,
+        groupKey: b.key,
         value: b.cantidad,
         cantidad: b.cantidad,
         color: b.color
@@ -207,6 +216,7 @@ export const GraficosTareasWidget: React.FC<GraficosTareasWidgetProps> = ({ tare
         .filter(k => k !== 'CANCELADA' || counts[k] > 0)
         .map(k => ({
           name: ESTADO_PLAZO_CONFIG[k].label,
+          groupKey: k,
           value: counts[k],
           cantidad: counts[k],
           color: colores[k]
@@ -233,6 +243,7 @@ export const GraficosTareasWidget: React.FC<GraficosTareasWidgetProps> = ({ tare
         const count = tareasEnIntervalo.filter(t => t.prioridad === p).length;
         return {
           name: PRIORIDAD_LABELS[p],
+          groupKey: p,
           value: count,
           cantidad: count,
           color: colores[p]
@@ -263,6 +274,7 @@ export const GraficosTareasWidget: React.FC<GraficosTareasWidgetProps> = ({ tare
 
         return {
           name: c.name,
+          groupKey: c.name,
           value: count,
           cantidad: count,
           color: c.color
@@ -297,6 +309,7 @@ export const GraficosTareasWidget: React.FC<GraficosTareasWidgetProps> = ({ tare
 
       return sortedDates.map(d => ({
         name: formatDate(d),
+        groupKey: d,
         rawDate: d,
         Creadas: dateMap[d].creadas,
         Completadas: dateMap[d].completadas,
@@ -323,6 +336,7 @@ export const GraficosTareasWidget: React.FC<GraficosTareasWidgetProps> = ({ tare
       const colors = ['#6366f1', '#3b82f6', '#0ea5e9', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6'];
       return Object.keys(respMap).map((name, idx) => ({
         name,
+        groupKey: name,
         value: respMap[name].total,
         Total: respMap[name].total,
         Completadas: respMap[name].completadas,
@@ -333,6 +347,71 @@ export const GraficosTareasWidget: React.FC<GraficosTareasWidgetProps> = ({ tare
 
     return [];
   }, [tipoGrafico, dimension, tareasEnIntervalo, hoyStr]);
+
+  const abrirGrupoPorItem = (rawEntry: any, serieFiltro?: 'Completadas' | 'Pendientes') => {
+    const item: ChartItem | undefined = rawEntry?.payload || rawEntry;
+    if (!item || !item.name) return;
+
+    const key = item.groupKey || item.name;
+    let filtradas: Tarea[] = [];
+    let titulo = `Tareas: ${item.name}`;
+
+    if (tipoGrafico === 'histogram') {
+      const hoyTs = new Date(hoyStr).getTime();
+      filtradas = tareasEnIntervalo.filter(t => {
+        if (t.estado === 'COMPLETADA' || t.estado === 'CANCELADA' || !t.fecha_limite) return false;
+        const limTs = new Date(String(t.fecha_limite).split('T')[0]).getTime();
+        const diffDias = Math.round((limTs - hoyTs) / (1000 * 60 * 60 * 24));
+        if (key === 'muy_atrasadas') return diffDias < -15;
+        if (key === 'atrasadas_8_15') return diffDias >= -15 && diffDias <= -8;
+        if (key === 'atrasadas_1_7') return diffDias >= -7 && diffDias <= -1;
+        if (key === 'hoy') return diffDias === 0;
+        if (key === 'en_1_7') return diffDias >= 1 && diffDias <= 7;
+        if (key === 'en_8_15') return diffDias >= 8 && diffDias <= 15;
+        if (key === 'en_16_30') return diffDias >= 16 && diffDias <= 30;
+        if (key === 'mas_30') return diffDias > 30;
+        return false;
+      });
+    } else if (dimension === 'plazo') {
+      filtradas = tareasEnIntervalo.filter(t => getEstadoPlazo(t, hoyStr) === key);
+    } else if (dimension === 'prioridad') {
+      filtradas = tareasEnIntervalo.filter(t => t.prioridad === key);
+    } else if (dimension === 'kanban') {
+      const target = String(key).toLowerCase();
+      filtradas = tareasEnIntervalo.filter(t => {
+        const colNombre = (t.columna_kanban_nombre || '').toLowerCase();
+        if (colNombre) return colNombre === target;
+        if (target === 'por hacer' && t.estado === 'PENDIENTE') return true;
+        if (target === 'en progreso' && t.estado === 'EN_PROGRESO') return true;
+        if (target === 'completada' && t.estado === 'COMPLETADA') return true;
+        return false;
+      });
+    } else if (dimension === 'evolucion') {
+      const dateStr = item.rawDate || key;
+      filtradas = tareasEnIntervalo.filter(t => {
+        const c = t.created_at ? String(t.created_at).split('T')[0] : '';
+        const f = t.fecha_completada ? String(t.fecha_completada).split('T')[0] : '';
+        const l = t.fecha_limite ? String(t.fecha_limite).split('T')[0] : '';
+        return c === dateStr || f === dateStr || l === dateStr;
+      });
+      titulo = `Tareas del ${item.name}`;
+    } else if (dimension === 'responsable') {
+      filtradas = tareasEnIntervalo.filter(t => {
+        const resp = t.asignado_a_nombre || 'Sin Asignar';
+        if (resp !== key) return false;
+        if (serieFiltro === 'Completadas') return t.estado === 'COMPLETADA';
+        if (serieFiltro === 'Pendientes') return t.estado !== 'COMPLETADA';
+        return true;
+      });
+      titulo = serieFiltro ? `${item.name} — ${serieFiltro}` : `Tareas de ${item.name}`;
+    }
+
+    setGrupoSeleccionado({
+      titulo,
+      subtitulo: `${intervaloLabel} • Haz clic en "Fecha" o "Datos" para modificar cualquier tarea`,
+      tareas: filtradas,
+    });
+  };
 
   return (
     <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden transition-all">
@@ -550,6 +629,13 @@ export const GraficosTareasWidget: React.FC<GraficosTareasWidgetProps> = ({ tare
             </div>
           </div>
 
+          <div className="flex items-center justify-between text-[11px] text-indigo-700 bg-indigo-50/70 border border-indigo-100 rounded-lg px-3 py-1.5">
+            <span className="flex items-center gap-1.5 font-medium">
+              <MousePointerClick className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+              <span>Los gráficos son interactivos: haz clic en cualquier barra, sector o punto para ver las tareas agrupadas en tabla.</span>
+            </span>
+          </div>
+
           {/* Área de Gráfico Responsivo */}
           <div className="w-full h-80 min-h-[320px] bg-white rounded-xl border border-gray-200 p-2 sm:p-4">
             {chartData.length === 0 ? (
@@ -569,10 +655,12 @@ export const GraficosTareasWidget: React.FC<GraficosTareasWidgetProps> = ({ tare
                     outerRadius={105}
                     paddingAngle={3}
                     dataKey="value"
+                    cursor="pointer"
+                    onClick={(entry: any) => abrirGrupoPorItem(entry)}
                     label={({ name, percent }: any) => `${name}: ${(percent * 100).toFixed(0)}%`}
                   >
                     {chartData.map((entry: any, index: number) => (
-                      <Cell key={`cell-${index}`} fill={entry.color || '#6366f1'} />
+                      <Cell key={`cell-${index}`} fill={entry.color || '#6366f1'} className="cursor-pointer" />
                     ))}
                   </Pie>
                   <Tooltip 
@@ -583,7 +671,7 @@ export const GraficosTareasWidget: React.FC<GraficosTareasWidgetProps> = ({ tare
                     verticalAlign="bottom" 
                     height={36} 
                     iconType="circle"
-                    formatter={(value) => <span className="text-xs font-semibold text-gray-700">{value}</span>}
+                    formatter={(value) => <span className="text-xs font-semibold text-gray-700 cursor-pointer">{value}</span>}
                   />
                 </PieChart>
               </ResponsiveContainer>
@@ -591,18 +679,38 @@ export const GraficosTareasWidget: React.FC<GraficosTareasWidgetProps> = ({ tare
               /* GRÁFICO DE LÍNEAS / TENDENCIA */
               <ResponsiveContainer width="100%" height="100%">
                 {dimension === 'evolucion' ? (
-                  <LineChart data={chartData} margin={{ top: 10, right: 20, left: -10, bottom: 20 }}>
+                  <LineChart
+                    data={chartData}
+                    margin={{ top: 10, right: 20, left: -10, bottom: 20 }}
+                    className="cursor-pointer"
+                    onClick={(state: any) => {
+                      const idx = state?.activeTooltipIndex;
+                      if (idx !== undefined && chartData[idx]) {
+                        abrirGrupoPorItem(chartData[idx]);
+                      }
+                    }}
+                  >
                     <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
                     <XAxis dataKey="name" tick={{ fontSize: 11, fill: '#64748b' }} angle={-20} textAnchor="end" />
                     <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#64748b' }} />
                     <Tooltip contentStyle={{ borderRadius: '12px', fontSize: '12px', fontWeight: 'bold' }} />
                     <Legend verticalAlign="top" height={36} />
-                    <Line type="monotone" dataKey="Creadas" stroke="#3b82f6" strokeWidth={3} dot={{ r: 4 }} activeDot={{ r: 6 }} />
-                    <Line type="monotone" dataKey="Completadas" stroke="#10b981" strokeWidth={3} dot={{ r: 4 }} activeDot={{ r: 6 }} />
-                    <Line type="monotone" dataKey="Límites" stroke="#f97316" strokeWidth={2} strokeDasharray="5 5" dot={{ r: 3 }} />
+                    <Line type="monotone" dataKey="Creadas" stroke="#3b82f6" strokeWidth={3} dot={{ r: 4, cursor: 'pointer' }} activeDot={{ r: 7, cursor: 'pointer' }} />
+                    <Line type="monotone" dataKey="Completadas" stroke="#10b981" strokeWidth={3} dot={{ r: 4, cursor: 'pointer' }} activeDot={{ r: 7, cursor: 'pointer' }} />
+                    <Line type="monotone" dataKey="Límites" stroke="#f97316" strokeWidth={2} strokeDasharray="5 5" dot={{ r: 3, cursor: 'pointer' }} />
                   </LineChart>
                 ) : (
-                  <LineChart data={chartData} margin={{ top: 10, right: 20, left: -10, bottom: 20 }}>
+                  <LineChart
+                    data={chartData}
+                    margin={{ top: 10, right: 20, left: -10, bottom: 20 }}
+                    className="cursor-pointer"
+                    onClick={(state: any) => {
+                      const idx = state?.activeTooltipIndex;
+                      if (idx !== undefined && chartData[idx]) {
+                        abrirGrupoPorItem(chartData[idx]);
+                      }
+                    }}
+                  >
                     <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
                     <XAxis dataKey="name" tick={{ fontSize: 11, fill: '#64748b' }} angle={-15} textAnchor="end" />
                     <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#64748b' }} />
@@ -613,8 +721,8 @@ export const GraficosTareasWidget: React.FC<GraficosTareasWidgetProps> = ({ tare
                       name="Cantidad" 
                       stroke="#6366f1" 
                       strokeWidth={3} 
-                      dot={{ r: 5, fill: '#6366f1' }} 
-                      activeDot={{ r: 7 }} 
+                      dot={{ r: 5, fill: '#6366f1', cursor: 'pointer' }} 
+                      activeDot={{ r: 8, cursor: 'pointer' }} 
                     />
                   </LineChart>
                 )}
@@ -636,9 +744,15 @@ export const GraficosTareasWidget: React.FC<GraficosTareasWidgetProps> = ({ tare
                     formatter={(val: any) => [`${val} tareas`, 'Frecuencia']}
                     contentStyle={{ borderRadius: '12px', fontSize: '12px', fontWeight: 'bold' }}
                   />
-                  <Bar dataKey="cantidad" name="Frecuencia de Tareas" radius={[6, 6, 0, 0]}>
+                  <Bar
+                    dataKey="cantidad"
+                    name="Frecuencia de Tareas"
+                    radius={[6, 6, 0, 0]}
+                    cursor="pointer"
+                    onClick={(entry: any) => abrirGrupoPorItem(entry)}
+                  >
                     {chartData.map((entry: any, index: number) => (
-                      <Cell key={`hist-${index}`} fill={entry.color || '#6366f1'} />
+                      <Cell key={`hist-${index}`} fill={entry.color || '#6366f1'} className="cursor-pointer" />
                     ))}
                   </Bar>
                 </BarChart>
@@ -653,8 +767,20 @@ export const GraficosTareasWidget: React.FC<GraficosTareasWidgetProps> = ({ tare
                     <YAxis allowDecimals={false} tick={{ fontSize: 11, fill: '#64748b' }} />
                     <Tooltip contentStyle={{ borderRadius: '12px', fontSize: '12px', fontWeight: 'bold' }} />
                     <Legend verticalAlign="top" height={36} />
-                    <Bar dataKey="Completadas" fill="#10b981" radius={[4, 4, 0, 0]} />
-                    <Bar dataKey="Pendientes" fill="#6366f1" radius={[4, 4, 0, 0]} />
+                    <Bar
+                      dataKey="Completadas"
+                      fill="#10b981"
+                      radius={[4, 4, 0, 0]}
+                      cursor="pointer"
+                      onClick={(entry: any) => abrirGrupoPorItem(entry, 'Completadas')}
+                    />
+                    <Bar
+                      dataKey="Pendientes"
+                      fill="#6366f1"
+                      radius={[4, 4, 0, 0]}
+                      cursor="pointer"
+                      onClick={(entry: any) => abrirGrupoPorItem(entry, 'Pendientes')}
+                    />
                   </BarChart>
                 ) : (
                   <BarChart data={chartData} margin={{ top: 15, right: 20, left: -10, bottom: 25 }}>
@@ -665,9 +791,15 @@ export const GraficosTareasWidget: React.FC<GraficosTareasWidgetProps> = ({ tare
                       formatter={(val: any) => [`${val} tareas`, 'Total']}
                       contentStyle={{ borderRadius: '12px', fontSize: '12px', fontWeight: 'bold' }} 
                     />
-                    <Bar dataKey="value" name="Cantidad" radius={[6, 6, 0, 0]}>
+                    <Bar
+                      dataKey="value"
+                      name="Cantidad"
+                      radius={[6, 6, 0, 0]}
+                      cursor="pointer"
+                      onClick={(entry: any) => abrirGrupoPorItem(entry)}
+                    >
                       {chartData.map((entry: any, index: number) => (
-                        <Cell key={`bar-${index}`} fill={entry.color || '#6366f1'} />
+                        <Cell key={`bar-${index}`} fill={entry.color || '#6366f1'} className="cursor-pointer" />
                       ))}
                     </Bar>
                   </BarChart>
@@ -677,6 +809,19 @@ export const GraficosTareasWidget: React.FC<GraficosTareasWidgetProps> = ({ tare
           </div>
         </div>
       )}
+
+      <TareasGrupoModal
+        isOpen={!!grupoSeleccionado}
+        onClose={() => setGrupoSeleccionado(null)}
+        titulo={grupoSeleccionado?.titulo || 'Tareas Agrupadas'}
+        subtitulo={grupoSeleccionado?.subtitulo}
+        tareas={grupoSeleccionado?.tareas || []}
+        hoyStr={hoyStr}
+        onEditarFecha={onEditarFecha ? (t) => {
+          setGrupoSeleccionado(null);
+          onEditarFecha(t);
+        } : undefined}
+      />
     </div>
   );
 };

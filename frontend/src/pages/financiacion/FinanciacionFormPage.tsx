@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { useNavigate, useParams, Link } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams, Link } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { financiacionApi } from '../../api/financiacion';
 import { proyectosApi } from '../../api/proyectos';
@@ -120,6 +120,7 @@ const ESTADOS_PAGO_OPTIONS = [
 
 export default function FinanciacionFormPage() {
   const { id } = useParams<{ id: string }>();
+  const [searchParams] = useSearchParams();
   const isEditing = Boolean(id);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -208,6 +209,19 @@ export default function FinanciacionFormPage() {
         ]);
         setEmpresas(empresasRes);
         setProyectos(proyectosRes);
+
+        const paramProyId = searchParams.get('proyecto');
+        if (!id && paramProyId) {
+          const proyMatch = proyectosRes.find((p: Proyecto) => String(p.id) === String(paramProyId));
+          if (proyMatch) {
+            setProyectoId(String(proyMatch.id));
+            const eIdMatch =
+              typeof proyMatch.empresa === 'string'
+                ? proyMatch.empresa
+                : (proyMatch.empresa as any)?.id || proyMatch.empresa_id || '';
+            if (eIdMatch) setEmpresaId(String(eIdMatch));
+          }
+        }
 
         if (id) {
           const item: any = await financiacionApi.getById(id);

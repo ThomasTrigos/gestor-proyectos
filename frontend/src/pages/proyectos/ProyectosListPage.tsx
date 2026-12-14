@@ -16,7 +16,7 @@ import {
 } from '../../types';
 import { useAuth } from '../../hooks/useAuth';
 import { getResults, formatDate } from '../../utils/formatters';
-import { Briefcase, Trash2, RotateCcw, AlertCircle, CheckCircle2, Layers } from 'lucide-react';
+import { Briefcase, Trash2, RotateCcw, AlertCircle, CheckCircle2, Layers, DollarSign } from 'lucide-react';
 
 const ESTADOS_PROYECTO_VISUAL = [
   {
@@ -191,7 +191,7 @@ export default function ProyectosListPage() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-gray-900">Proyectos de Software</h1>
+          <h1 className="text-2xl font-bold text-gray-900">Proyectos</h1>
           <p className="text-sm text-gray-500 mt-0.5">
             Gestione el ciclo de vida de los proyectos, asignaciones y avance de desarrollo.
           </p>
@@ -463,6 +463,16 @@ export default function ProyectosListPage() {
                         <Link to={`/proyectos/${item.id}`} className="text-primary-600 hover:text-primary-900">
                           Ver Detalle
                         </Link>
+                        {isManagerOrHR && (
+                          <Link
+                            to={`/proyectos/${item.id}?tab=financiacion`}
+                            className="inline-flex items-center gap-1 text-emerald-700 hover:text-emerald-900 font-semibold"
+                            title="Ver financiación del proyecto"
+                          >
+                            <DollarSign className="w-3.5 h-3.5" />
+                            <span>Financiación</span>
+                          </Link>
+                        )}
                         {isRRHH && (
                           <>
                             <Link to={`/proyectos/${item.id}/editar`} className="text-gray-600 hover:text-gray-900">

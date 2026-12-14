@@ -18,7 +18,7 @@ import { getResults, formatDate } from '../../utils/formatters';
 import { 
   CalendarDays, CheckCircle2, Clock, AlertTriangle, Flame, 
   UserX, Filter, RotateCcw, LayoutGrid, List, Layers, 
-  CheckCheck, ChevronDown, ChevronUp, PlayCircle, XCircle
+  CheckCheck, ChevronDown, ChevronUp, PlayCircle, XCircle, Calendar, Edit3
 } from 'lucide-react';
 import { HealthScorePromptModal } from '../../components/healthScore/HealthScorePromptModal';
 import { SnapshotFormModal } from '../../components/healthScore/SnapshotFormModal';
@@ -27,6 +27,7 @@ import {
   ESTADO_PLAZO_CONFIG, EstadoPlazo 
 } from '../../components/tareas/TableroTareas';
 import { GraficosTareasWidget } from '../../components/tareas/GraficosTareasWidget';
+import { EditarFechaTareaModal } from '../../components/tareas/EditarFechaTareaModal';
 
 const getPrioridadVariant = (prioridad: string) => {
   switch (prioridad) {
@@ -77,6 +78,7 @@ export default function TareasListPage() {
   const esLiderAlgunProyecto = proyectosLideradosIds.size > 0;
 
   const [completandoId, setCompletandoId] = useState<string | null>(null);
+  const [tareaFechaEditar, setTareaFechaEditar] = useState<Tarea | null>(null);
 
   // Estados para modal reactivo de salud al completar tarea
   const [promptSaludOpen, setPromptSaludOpen] = useState(false);
@@ -413,12 +415,25 @@ export default function TareasListPage() {
               </button>
             )}
             {(isRRHH || isGerente || proyectosLideradosIds.has(String(item.proyecto_id || (typeof item.proyecto === 'object' ? (item.proyecto as any)?.id : item.proyecto)))) ? (
-              <Link
-                to={`/tareas/${item.id}/editar`}
-                className="text-primary-600 hover:text-primary-900 font-medium text-xs"
-              >
-                Editar
-              </Link>
+              <>
+                <button
+                  type="button"
+                  onClick={() => setTareaFechaEditar(item)}
+                  className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold rounded bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-200 transition cursor-pointer"
+                  title="Editar fecha de comienzo y fecha límite"
+                >
+                  <Calendar className="w-3.5 h-3.5" />
+                  <span>Fecha</span>
+                </button>
+                <Link
+                  to={`/tareas/${item.id}/editar`}
+                  className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold rounded bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 transition"
+                  title="Cambiar datos de la tarea"
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                  <span>Datos</span>
+                </Link>
+              </>
             ) : (
               <Link
                 to={`/proyectos/${item.proyecto_id || (typeof item.proyecto === 'string' ? item.proyecto : (item.proyecto as any)?.id)}/kanban`}
@@ -476,7 +491,11 @@ export default function TareasListPage() {
 
       {/* Panel Analítico y Gráficos Personalizables (Solo para roles directivos no empleados) */}
       {isNonEmpleado && (
-        <GraficosTareasWidget tareas={rawTareas} hoyStr={hoyStr} />
+        <GraficosTareasWidget
+          tareas={rawTareas}
+          hoyStr={hoyStr}
+          onEditarFecha={setTareaFechaEditar}
+        />
       )}
 
       {/* Barra de Control de Vistas y Agrupación (Solo para roles que no sean empleados) */}
@@ -718,6 +737,7 @@ export default function TareasListPage() {
           tareas={tareas}
           agrupacion={modoAgrupacion}
           onCompletar={handleCompletar}
+          onEditarFecha={setTareaFechaEditar}
           completandoId={completandoId}
           isRRHH={isRRHH}
           isGerente={isGerente}
@@ -824,6 +844,13 @@ export default function TareasListPage() {
           }}
         />
       )}
+
+      <EditarFechaTareaModal
+        isOpen={!!tareaFechaEditar}
+        onClose={() => setTareaFechaEditar(null)}
+        tarea={tareaFechaEditar}
+        onSaved={() => refetch()}
+      />
     </div>
   );
 }

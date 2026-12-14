@@ -16,6 +16,7 @@ import {
   CalendarDays,
   DollarSign,
   Activity,
+  BarChart3,
   Settings,
   ChevronLeft,
   ChevronRight,
@@ -178,6 +179,19 @@ export const Sidebar = () => {
         >
           <Briefcase size={20} className="shrink-0" />
           {!sidebarCollapsed && <span className="truncate">Proyectos</span>}
+        </NavLink>
+
+        <NavLink
+          to="/indicadores"
+          title="Indicadores"
+          className={({ isActive }) =>
+            `flex items-center rounded-lg transition-colors ${
+              sidebarCollapsed ? 'justify-center p-2.5 w-11 h-11' : 'gap-3 p-2.5 text-sm font-medium w-full'
+            } ${isActive ? 'bg-primary-600 text-white shadow-xs' : 'text-slate-300 hover:bg-slate-800 hover:text-white'}`
+          }
+        >
+          <BarChart3 size={20} className="shrink-0" />
+          {!sidebarCollapsed && <span className="truncate">Indicadores</span>}
         </NavLink>
 
         <NavLink

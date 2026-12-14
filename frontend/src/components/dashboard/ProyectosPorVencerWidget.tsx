@@ -3,13 +3,26 @@ import { getProyectosPorVencer, ProyectoPorVencer } from '../../api/metricas';
 import Card from '../ui/Card';
 import LoadingSpinner from '../ui/LoadingSpinner';
 
-const ProyectosPorVencerWidget: React.FC = () => {
-  const [data, setData] = useState<ProyectoPorVencer[]>([]);
-  const [loading, setLoading] = useState(true);
+interface ProyectosPorVencerWidgetProps {
+  data?: ProyectoPorVencer[];
+  loading?: boolean;
+}
+
+const ProyectosPorVencerWidget: React.FC<ProyectosPorVencerWidgetProps> = ({
+  data: externalData,
+  loading: externalLoading,
+}) => {
+  const isControlled = externalData !== undefined || externalLoading !== undefined;
+  const [internalData, setInternalData] = useState<ProyectoPorVencer[]>([]);
+  const [internalLoading, setInternalLoading] = useState(!isControlled);
 
   useEffect(() => {
-    getProyectosPorVencer().then(setData).finally(() => setLoading(false));
-  }, []);
+    if (isControlled) return;
+    getProyectosPorVencer().then(setInternalData).finally(() => setInternalLoading(false));
+  }, [isControlled]);
+
+  const data = isControlled ? (externalData ?? []) : internalData;
+  const loading = isControlled ? Boolean(externalLoading) && externalData === undefined : internalLoading;
 
   if (loading) return <Card className="flex justify-center p-8 h-80"><LoadingSpinner /></Card>;
 

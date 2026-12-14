@@ -3,13 +3,26 @@ import { getResumenFinanciero, ResumenFinanciero } from '../../api/metricas';
 import Card from '../ui/Card';
 import LoadingSpinner from '../ui/LoadingSpinner';
 
-const ResumenFinancieroWidget: React.FC = () => {
-  const [data, setData] = useState<ResumenFinanciero[]>([]);
-  const [loading, setLoading] = useState(true);
+interface ResumenFinancieroWidgetProps {
+  data?: ResumenFinanciero[];
+  loading?: boolean;
+}
+
+const ResumenFinancieroWidget: React.FC<ResumenFinancieroWidgetProps> = ({
+  data: externalData,
+  loading: externalLoading,
+}) => {
+  const isControlled = externalData !== undefined || externalLoading !== undefined;
+  const [internalData, setInternalData] = useState<ResumenFinanciero[]>([]);
+  const [internalLoading, setInternalLoading] = useState(!isControlled);
 
   useEffect(() => {
-    getResumenFinanciero().then(setData).finally(() => setLoading(false));
-  }, []);
+    if (isControlled) return;
+    getResumenFinanciero().then(setInternalData).finally(() => setInternalLoading(false));
+  }, [isControlled]);
+
+  const data = isControlled ? (externalData ?? []) : internalData;
+  const loading = isControlled ? Boolean(externalLoading) && externalData === undefined : internalLoading;
 
   if (loading) return <Card className="flex justify-center p-8 h-80"><LoadingSpinner /></Card>;
 

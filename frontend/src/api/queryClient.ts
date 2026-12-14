@@ -24,13 +24,13 @@ export type CacheScope =
 
 const SCOPE_PREFIXES: Record<CacheScope, string[]> = {
   calendario: ['calendario-eventos'],
-  tareas: ['tareas'],
-  reuniones: ['reuniones'],
-  proyectos: ['proyectos', 'metricas-financieras-proyectos'],
+  tareas: ['tareas', 'proyecto-detalle', 'tablero-completo'],
+  reuniones: ['reuniones', 'proyecto-detalle', 'tablero-completo'],
+  proyectos: ['proyectos', 'proyecto-detalle', 'metricas-financieras-proyectos', 'tablero-completo'],
   recordatorios: ['recordatorios'],
-  financiacion: ['financiacion', 'metricas-financieras-proyectos'],
-  empresas: ['empresas'],
-  personal: ['personal', 'invitaciones'],
+  financiacion: ['financiacion', 'proyecto-detalle', 'metricas-financieras-proyectos', 'tablero-completo'],
+  empresas: ['empresas', 'proyecto-detalle', 'tablero-completo'],
+  personal: ['personal', 'invitaciones', 'proyecto-detalle', 'tablero-completo'],
 };
 
 /**

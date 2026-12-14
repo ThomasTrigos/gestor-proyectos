@@ -1,3 +1,4 @@
+import { lazy, Suspense, useContext } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, AuthContext } from './contexts/AuthContext';
 import { ThemeProvider } from './contexts/ThemeContext';
@@ -5,34 +6,33 @@ import { BrandingProvider } from './contexts/BrandingContext';
 import { ProtectedRoute } from './components/layout/ProtectedRoute';
 import { MainLayout } from './components/layout/MainLayout';
 import { RolPersonal } from './types';
-import { useContext } from 'react';
 import { ErrorBoundary } from './components/layout/ErrorBoundary';
+import LoadingSpinner from './components/ui/LoadingSpinner';
 
-// Pages
+// Pages (code-split per route; LoginPage stays eager for immediate first paint)
 import LoginPage from './pages/auth/LoginPage';
-import ActivarCuentaPage from './pages/auth/ActivarCuentaPage';
-import CambiarClaveInicialPage from './pages/auth/CambiarClaveInicialPage';
-import EmpresasListPage from './pages/empresas/EmpresasListPage';
-import EmpresaFormPage from './pages/empresas/EmpresaFormPage';
-import PersonalListPage from './pages/personal/PersonalListPage';
-import PersonalFormPage from './pages/personal/PersonalFormPage';
-import ProyectosListPage from './pages/proyectos/ProyectosListPage';
-import ProyectoFormPage from './pages/proyectos/ProyectoFormPage';
-import ProyectoDetallePage from './pages/proyectos/ProyectoDetallePage';
-import TareasListPage from './pages/tareas/TareasListPage';
-import TareaFormPage from './pages/tareas/TareaFormPage';
-import TareaConfirmacionPage from './pages/tareas/TareaConfirmacionPage';
-import ReunionesListPage from './pages/reuniones/ReunionesListPage';
-import ReunionFormPage from './pages/reuniones/ReunionFormPage';
-import FinanciacionListPage from './pages/financiacion/FinanciacionListPage';
-import FinanciacionFormPage from './pages/financiacion/FinanciacionFormPage';
-import DashboardPage from './pages/dashboard/DashboardPage';
-import NotFoundPage from './pages/NotFoundPage';
-import AuditoriaPage from './pages/auditoria/AuditoriaPage';
-import ReunionesCalendarPage from './pages/reuniones/ReunionesCalendarPage';
-import EmailConfigPage from './pages/configuracion/EmailConfigPage';
-import ConfiguracionPage from './pages/configuracion/ConfiguracionPage';
-import ProyectoKanbanPage from './pages/proyectos/ProyectoKanbanPage';
+const ActivarCuentaPage = lazy(() => import('./pages/auth/ActivarCuentaPage'));
+const CambiarClaveInicialPage = lazy(() => import('./pages/auth/CambiarClaveInicialPage'));
+const EmpresasListPage = lazy(() => import('./pages/empresas/EmpresasListPage'));
+const EmpresaFormPage = lazy(() => import('./pages/empresas/EmpresaFormPage'));
+const PersonalListPage = lazy(() => import('./pages/personal/PersonalListPage'));
+const PersonalFormPage = lazy(() => import('./pages/personal/PersonalFormPage'));
+const ProyectosListPage = lazy(() => import('./pages/proyectos/ProyectosListPage'));
+const ProyectoFormPage = lazy(() => import('./pages/proyectos/ProyectoFormPage'));
+const ProyectoDetallePage = lazy(() => import('./pages/proyectos/ProyectoDetallePage'));
+const TareasListPage = lazy(() => import('./pages/tareas/TareasListPage'));
+const TareaFormPage = lazy(() => import('./pages/tareas/TareaFormPage'));
+const TareaConfirmacionPage = lazy(() => import('./pages/tareas/TareaConfirmacionPage'));
+const ReunionesListPage = lazy(() => import('./pages/reuniones/ReunionesListPage'));
+const ReunionFormPage = lazy(() => import('./pages/reuniones/ReunionFormPage'));
+const FinanciacionListPage = lazy(() => import('./pages/financiacion/FinanciacionListPage'));
+const FinanciacionFormPage = lazy(() => import('./pages/financiacion/FinanciacionFormPage'));
+const DashboardPage = lazy(() => import('./pages/dashboard/DashboardPage'));
+const NotFoundPage = lazy(() => import('./pages/NotFoundPage'));
+const AuditoriaPage = lazy(() => import('./pages/auditoria/AuditoriaPage'));
+const ReunionesCalendarPage = lazy(() => import('./pages/reuniones/ReunionesCalendarPage'));
+const ConfiguracionPage = lazy(() => import('./pages/configuracion/ConfiguracionPage'));
+const ProyectoKanbanPage = lazy(() => import('./pages/proyectos/ProyectoKanbanPage'));
 
 const RootRedirect = () => {
   const { user } = useContext(AuthContext)!;
@@ -45,7 +45,14 @@ const RootRedirect = () => {
 
 function AppRoutes() {
   return (
-    <Routes>
+    <Suspense
+      fallback={
+        <div className="flex items-center justify-center min-h-[60vh]">
+          <LoadingSpinner />
+        </div>
+      }
+    >
+      <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route path="/activar-cuenta" element={<ActivarCuentaPage />} />
       <Route path="/tareas/confirmar/:id" element={<TareaConfirmacionPage />} />
@@ -103,7 +110,8 @@ function AppRoutes() {
           <Route path="*" element={<NotFoundPage />} />
         </Route>
       </Route>
-    </Routes>
+      </Routes>
+    </Suspense>
   );
 }
 

@@ -5,6 +5,7 @@ import { useTheme } from '../../contexts/ThemeContext';
 import { RolPersonal } from '../../types';
 import client from '../../api/client';
 import { queryClient } from '../../api/queryClient';
+import { getAuditoria } from '../../api/auditoria';
 import {
   LayoutDashboard,
   Building2,
@@ -40,8 +41,12 @@ export const Sidebar = () => {
     });
   };
 
-  const handlePrefetch = (route: 'empresas' | 'proyectos' | 'calendario' | 'reuniones' | 'financiacion' | 'tareas' | 'personal') => {
-    if (route === 'calendario') {
+  const handlePrefetch = (
+    route: 'tablero' | 'empresas' | 'proyectos' | 'calendario' | 'reuniones' | 'financiacion' | 'tareas' | 'personal' | 'auditoria'
+  ) => {
+    if (route === 'tablero' && isGerente) {
+      prefetchGet(['tablero-completo', user.id], '/core/metricas/tablero-completo/');
+    } else if (route === 'calendario') {
       prefetchGet(['calendario-eventos', user.id], '/calendario/eventos/');
     } else if (route === 'proyectos') {
       prefetchGet(['proyectos', 'activos'], '/proyectos/');
@@ -57,6 +62,11 @@ export const Sidebar = () => {
       prefetchGet(['financiacion'], '/financiacion/');
     } else if (route === 'personal' && isRRHH) {
       prefetchGet(['personal'], '/personal/');
+    } else if (route === 'auditoria' && isRRHH) {
+      queryClient.prefetchQuery({
+        queryKey: ['auditoria', { page: 1 }],
+        queryFn: () => getAuditoria({ page: 1 }),
+      });
     }
   };
 
@@ -128,6 +138,7 @@ export const Sidebar = () => {
           <NavLink
             to="/tablero"
             title="Tablero"
+            onMouseEnter={() => handlePrefetch('tablero')}
             className={({ isActive }) =>
               `flex items-center rounded-lg transition-colors ${
                 sidebarCollapsed ? 'justify-center p-2.5 w-11 h-11' : 'gap-3 p-2.5 text-sm font-medium w-full'
@@ -245,6 +256,7 @@ export const Sidebar = () => {
             <NavLink
               to="/auditoria"
               title="Auditoría y Seguridad"
+              onMouseEnter={() => handlePrefetch('auditoria')}
               className={({ isActive }) =>
                 `flex items-center rounded-lg transition-colors ${
                   sidebarCollapsed ? 'justify-center p-2.5 w-11 h-11' : 'gap-3 p-2.5 text-sm font-medium w-full'

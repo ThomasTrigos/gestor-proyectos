@@ -1,5 +1,14 @@
-import { Proyecto } from '../types';
+import { Proyecto, Tarea, Reunion, Financiacion, Personal, KanbanBoardData } from '../types';
 import client from './client';
+
+export interface ProyectoDetalleCompleto {
+  proyecto: Proyecto;
+  tareas: Tarea[];
+  reuniones: Reunion[];
+  financiacion: Financiacion[];
+  personal: Personal[];
+  kanban: KanbanBoardData;
+}
 
 export const proyectosApi = {
   getAll: async (params?: Record<string, any>) => {
@@ -8,6 +17,10 @@ export const proyectosApi = {
   },
   getById: async (id: string) => {
     const { data } = await client.get<Proyecto>(`/proyectos/${id}/`);
+    return data;
+  },
+  getDetalleCompleto: async (id: string): Promise<ProyectoDetalleCompleto> => {
+    const { data } = await client.get<ProyectoDetalleCompleto>(`/proyectos/${id}/detalle-completo/`);
     return data;
   },
   create: async (proyecto: Partial<Proyecto> & { equipo_ids?: string[]; notificar_equipo?: boolean }) => {

@@ -1351,6 +1351,123 @@ class OnboardingEmpresaYCorreoTests(BaseCriticalPathTestCase):
             self.assertIn('/activar-cuenta?token=', res_inv.data['url_activacion'])
 
 
+class PerformanceConsolidatedEndpointsTests(BaseCriticalPathTestCase):
+    """Pruebas de regresión para endpoints consolidados sin N+1 y respeto estricto de RBAC."""
+
+    def test_proyecto_detalle_completo_rbac_y_presupuesto_queries(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        col_pend = self.proyecto.columnas_kanban.order_by('orden').first()
+        Tarea.objects.create(
+            proyecto=self.proyecto,
+            asignado_a=self.empleado,
+            titulo='UI Dashboard',
+            descripcion='Tarea asignada a empleado',
+            prioridad='MEDIA',
+            columna_kanban=col_pend,
+            fecha_limite=timezone.localdate() + timedelta(days=5),
+        )
+        Tarea.objects.create(
+            proyecto=self.proyecto,
+            asignado_a=self.lider,
+            titulo='Arquitectura Privada',
+            descripcion='Tarea solo de otro miembro',
+            prioridad='ALTA',
+            columna_kanban=col_pend,
+            fecha_limite=timezone.localdate() + timedelta(days=7),
+        )
+        Financiacion.objects.create(
+            proyecto=self.proyecto,
+            empresa=self.empresa,
+            monto_total=Decimal('500000.00'),
+            moneda='ARS',
+            forma_pago='CONTADO',
+            fecha_acuerdo=timezone.localdate(),
+        )
+
+        # 1. Gerente recibe payload completo con presupuesto acotado de queries y sin escrituras en kanban GET
+        self.client.force_authenticate(user=self.user_gerente)
+        with CaptureQueriesContext(connection) as ctx_gerente:
+            res_ger = self.client.get(f'/api/proyectos/{self.proyecto.id}/detalle-completo/')
+        self.assertEqual(res_ger.status_code, 200)
+        for key in ('proyecto', 'tareas', 'reuniones', 'financiacion', 'personal', 'kanban'):
+            self.assertIn(key, res_ger.data)
+        self.assertEqual(len(res_ger.data['tareas']), 2)
+        self.assertEqual(len(res_ger.data['financiacion']), 1)
+        self.assertGreaterEqual(len(res_ger.data['personal']), 1)
+        self.assertGreaterEqual(len(res_ger.data['kanban']['columnas']), 3)
+        self.assertLessEqual(len(ctx_gerente), 30, f'Demasiadas queries en detalle-completo: {len(ctx_gerente)}')
+        kanban_writes = [
+            q['sql'] for q in ctx_gerente
+            if ('INSERT INTO' in q['sql'] or 'UPDATE' in q['sql']) and 'columnakanban' in q['sql'].lower()
+        ]
+        self.assertEqual(kanban_writes, [], 'No debería reescribir Columnas Kanban cuando ya existen')
+
+        # 2. Empleado del proyecto ve únicamente sus propias tareas y cero finanzas/PHS/historial/personal
+        self.client.force_authenticate(user=self.user_empleado)
+        res_emp = self.client.get(f'/api/proyectos/{self.proyecto.id}/detalle-completo/')
+        self.assertEqual(res_emp.status_code, 200)
+        self.assertEqual(res_emp.data['financiacion'], [])
+        self.assertEqual(res_emp.data['personal'], [])
+        self.assertEqual(res_emp.data['proyecto'].get('estados'), [])
+        self.assertIsNone(res_emp.data['proyecto'].get('phs_actual'))
+        self.assertIsNone(res_emp.data['proyecto'].get('nivel_riesgo_actual'))
+        self.assertFalse(res_emp.data['proyecto'].get('tiene_perfil_dia0'))
+        self.assertIsNone(res_emp.data['proyecto'].get('alerta_snapshot_pendiente'))
+        self.assertEqual(len(res_emp.data['tareas']), 1)
+        self.assertEqual(res_emp.data['tareas'][0]['titulo'], 'UI Dashboard')
+        kanban_card_titles = [
+            t['titulo']
+            for col in res_emp.data['kanban']['columnas']
+            for t in col['tareas']
+        ]
+        self.assertEqual(kanban_card_titles, ['UI Dashboard'])
+
+        # 3. Empleado ajeno no puede acceder al detalle completo
+        self.client.force_authenticate(user=self.user_externo)
+        res_ext = self.client.get(f'/api/proyectos/{self.proyecto.id}/detalle-completo/')
+        self.assertIn(res_ext.status_code, (403, 404))
+
+    def test_tablero_completo_rbac_y_presupuesto_queries(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        Financiacion.objects.create(
+            proyecto=self.proyecto,
+            empresa=self.empresa,
+            monto_total=Decimal('250000.00'),
+            moneda='ARS',
+            forma_pago='CONTADO',
+            fecha_acuerdo=timezone.localdate(),
+        )
+
+        # Empleados (común o líder) no pueden ver métricas del tablero gerencial
+        for u in (self.user_empleado, self.user_lider, self.user_externo):
+            self.client.force_authenticate(user=u)
+            res_forbidden = self.client.get('/api/metricas/tablero-completo/')
+            self.assertEqual(res_forbidden.status_code, 403)
+
+        # Gerente recibe las 7 secciones en 1 sola llamada con queries acotadas
+        self.client.force_authenticate(user=self.user_gerente)
+        with CaptureQueriesContext(connection) as ctx_tab:
+            res_ok = self.client.get('/api/metricas/tablero-completo/')
+        self.assertEqual(res_ok.status_code, 200)
+        expected_keys = (
+            'resumen_general',
+            'proyectos_por_estado',
+            'tareas_por_programador',
+            'resumen_financiero',
+            'proximas_reuniones',
+            'carga_trabajo',
+            'proyectos_por_vencer',
+        )
+        for key in expected_keys:
+            self.assertIn(key, res_ok.data)
+        self.assertGreaterEqual(res_ok.data['resumen_general']['total_proyectos'], 1)
+        self.assertLessEqual(len(ctx_tab), 25, f'Demasiadas queries en tablero-completo: {len(ctx_tab)}')
+
+
 
 
 

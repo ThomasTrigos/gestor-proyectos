@@ -303,9 +303,7 @@ def calendario_eventos(request):
     })
 
 
-@api_view(['GET'])
-@permission_classes([EsRRHHoGerente])
-def metricas_proyectos_estado(request):
+def _calc_proyectos_estado():
     latest_states = Proyecto.objects.filter(
         eliminado=False,
         empresa__eliminado=False,
@@ -314,11 +312,10 @@ def metricas_proyectos_estado(request):
             EstadoProyecto.objects.filter(proyecto=OuterRef('pk')).order_by('-fecha_cambio').values('estado')[:1]
         )
     ).values('estado').annotate(cantidad=Count('id'))
-    return Response(list(latest_states))
+    return list(latest_states)
 
-@api_view(['GET'])
-@permission_classes([EsRRHHoGerente])
-def metricas_tareas_programador(request):
+
+def _calc_tareas_programador():
     tareas = Personal.objects.filter(rol__in=['EMPLEADO', 'PROGRAMADOR']).annotate(
         total=Count('tareas_asignadas'),
         pendientes=Count('tareas_asignadas', filter=Q(tareas_asignadas__estado='PENDIENTE')),
@@ -330,46 +327,49 @@ def metricas_tareas_programador(request):
         t_dict = dict(t)
         t_dict['personal_id'] = str(t['id'])
         data.append(t_dict)
-    return Response(data)
+    return data
 
-@api_view(['GET'])
-@permission_classes([EsRRHHoGerente])
-def metricas_resumen_financiero(request):
+
+def _calc_resumen_financiero():
     """
-    Calcula el resumen financiero agrupado por moneda para proyectos activos.
-    Evita multiplicaciones producidas por JOINs directos entre Financiacion y CuotaPago,
-    asegurando que total_acordado y total_cobrado reflejen con total exactitud
-    la realidad financiera y los porcentajes de cobro.
+    Calcula el resumen financiero agrupado por moneda con 2 consultas GROUP BY
+    en lugar de consultar 3 veces por cada moneda.
     """
-    monedas_fin = Financiacion.objects.filter(proyecto__eliminado=False, proyecto__empresa__eliminado=False).values_list('moneda', flat=True).distinct()
-    monedas_cuotas = CuotaPago.objects.filter(financiacion__proyecto__eliminado=False, financiacion__proyecto__empresa__eliminado=False).values_list('moneda', flat=True).distinct()
-    monedas = set(monedas_fin).union(set(monedas_cuotas))
+    acordado_por_moneda = {
+        row['moneda']: (row['total'] or Decimal('0.00'))
+        for row in Financiacion.objects.filter(
+            proyecto__eliminado=False,
+            proyecto__empresa__eliminado=False,
+        ).values('moneda').annotate(total=Sum('monto_total'))
+    }
+    cuotas_por_moneda = {
+        row['moneda']: {
+            'cobrado': row['cobrado'] or Decimal('0.00'),
+            'pendiente': row['pendiente'] or Decimal('0.00'),
+        }
+        for row in CuotaPago.objects.filter(
+            financiacion__proyecto__eliminado=False,
+            financiacion__proyecto__empresa__eliminado=False,
+        ).values('moneda').annotate(
+            cobrado=Sum('monto', filter=Q(estado='PAGADO')),
+            pendiente=Sum(
+                'monto',
+                filter=Q(estado__in=['PENDIENTE', 'VENCIDO', 'EN_ESPERA', 'VERIFICANDOSE', 'IMPAGO']),
+            ),
+        )
+    }
+
+    monedas = set(acordado_por_moneda.keys()) | set(cuotas_por_moneda.keys())
     if not monedas:
         monedas = {'ARS'}
 
-    resultado = []
     monedas_ordenadas = sorted(list(monedas), key=lambda m: (0 if m == 'ARS' else (1 if m == 'USD' else 2), m))
-
+    resultado = []
     for m in monedas_ordenadas:
-        total_acordado = Financiacion.objects.filter(
-            moneda=m,
-            proyecto__eliminado=False,
-            proyecto__empresa__eliminado=False,
-        ).aggregate(total=Sum('monto_total'))['total'] or Decimal('0.00')
-
-        total_cobrado = CuotaPago.objects.filter(
-            financiacion__proyecto__eliminado=False,
-            financiacion__proyecto__empresa__eliminado=False,
-            moneda=m,
-            estado='PAGADO'
-        ).aggregate(total=Sum('monto'))['total'] or Decimal('0.00')
-
-        total_pendiente = CuotaPago.objects.filter(
-            financiacion__proyecto__eliminado=False,
-            financiacion__proyecto__empresa__eliminado=False,
-            moneda=m,
-            estado__in=['PENDIENTE', 'VENCIDO', 'EN_ESPERA', 'VERIFICANDOSE', 'IMPAGO']
-        ).aggregate(total=Sum('monto'))['total'] or Decimal('0.00')
+        total_acordado = acordado_por_moneda.get(m, Decimal('0.00'))
+        cuota_info = cuotas_por_moneda.get(m, {'cobrado': Decimal('0.00'), 'pendiente': Decimal('0.00')})
+        total_cobrado = cuota_info['cobrado']
+        total_pendiente = cuota_info['pendiente']
 
         if total_acordado > 0 and (total_cobrado + total_pendiente) == 0:
             total_pendiente = total_acordado
@@ -384,17 +384,15 @@ def metricas_resumen_financiero(request):
             'total_pendiente': float(total_pendiente),
             'porcentaje_cobrado': min(100.0, porcentaje_cobrado),
         })
+    return resultado
 
-    return Response(resultado)
 
-@api_view(['GET'])
-@permission_classes([EsRRHHoGerente])
-def metricas_proximas_reuniones(request):
+def _calc_proximas_reuniones():
     reuniones = Reunion.objects.filter(
         fecha_hora_inicio__gte=timezone.now(),
         eliminado=False
     ).select_related('proyecto__empresa').order_by('fecha_hora_inicio')[:10]
-    data = [{
+    return [{
         'id': str(r.id),
         'titulo': r.titulo,
         'motivo': r.titulo,
@@ -404,22 +402,19 @@ def metricas_proximas_reuniones(request):
         'proyecto_nombre': r.proyecto.nombre if r.proyecto else '-',
         'empresa_nombre': r.proyecto.empresa.razon_social if r.proyecto and r.proyecto.empresa else '-'
     } for r in reuniones]
-    return Response(data)
 
-@api_view(['GET'])
-@permission_classes([EsRRHHoGerente])
-def metricas_carga_trabajo(request):
+
+def _calc_carga_trabajo():
     carga = Personal.objects.annotate(
         personal_id=F('id'),
         proyectos_activos=Count('proyectos_asignados', distinct=True),
         tareas_pendientes=Count('tareas_asignadas', filter=Q(tareas_asignadas__estado='PENDIENTE')),
         tareas_vencidas=Count('tareas_asignadas', filter=Q(tareas_asignadas__estado='PENDIENTE', tareas_asignadas__fecha_limite__lt=timezone.now().date())),
     ).values('id', 'personal_id', 'nombre', 'apellido', 'cargo', 'proyectos_activos', 'tareas_pendientes', 'tareas_vencidas')
-    return Response(list(carga))
+    return list(carga)
 
-@api_view(['GET'])
-@permission_classes([EsRRHHoGerente])
-def metricas_proyectos_por_vencer(request):
+
+def _calc_proyectos_por_vencer():
     hasta = timezone.now().date() + timedelta(days=30)
     desde = timezone.now().date()
     proyectos = Proyecto.objects.filter(
@@ -438,12 +433,10 @@ def metricas_proyectos_por_vencer(request):
             'estado': estado_obj.estado if estado_obj else 'OPORTUNIDAD',
             'empresa_nombre': p.empresa.razon_social if p.empresa else '-'
         })
-    return Response(data)
+    return data
 
 
-@api_view(['GET'])
-@permission_classes([EsRRHHoGerente])
-def metricas_resumen_general(request):
+def _calc_resumen_general():
     proyectos_vigentes = Proyecto.objects.filter(eliminado=False, empresa__eliminado=False)
     total_proyectos = proyectos_vigentes.count()
     total_empresas = Empresa.objects.filter(eliminado=False).count()
@@ -453,22 +446,82 @@ def metricas_resumen_general(request):
         proyecto__eliminado=False,
         proyecto__empresa__eliminado=False,
     ).count()
-    
-    # Proyectos activos = aquellos vigentes cuyo ultimo estado es TRABAJANDO
+
     proyectos_activos = proyectos_vigentes.annotate(
         latest_estado=Subquery(
             EstadoProyecto.objects.filter(proyecto=OuterRef('pk')).order_by('-fecha_cambio').values('estado')[:1]
         )
     ).filter(latest_estado='TRABAJANDO').count()
 
-    data = {
+    return {
         'total_proyectos': total_proyectos,
         'proyectos_activos': proyectos_activos,
         'total_empresas': total_empresas,
         'total_personal': total_personal,
         'tareas_pendientes': tareas_pendientes,
     }
-    return Response(data)
+
+
+@api_view(['GET'])
+@permission_classes([EsRRHHoGerente])
+def metricas_proyectos_estado(request):
+    return Response(_calc_proyectos_estado())
+
+
+@api_view(['GET'])
+@permission_classes([EsRRHHoGerente])
+def metricas_tareas_programador(request):
+    return Response(_calc_tareas_programador())
+
+
+@api_view(['GET'])
+@permission_classes([EsRRHHoGerente])
+def metricas_resumen_financiero(request):
+    """
+    Calcula el resumen financiero agrupado por moneda para proyectos activos.
+    """
+    return Response(_calc_resumen_financiero())
+
+
+@api_view(['GET'])
+@permission_classes([EsRRHHoGerente])
+def metricas_proximas_reuniones(request):
+    return Response(_calc_proximas_reuniones())
+
+
+@api_view(['GET'])
+@permission_classes([EsRRHHoGerente])
+def metricas_carga_trabajo(request):
+    return Response(_calc_carga_trabajo())
+
+
+@api_view(['GET'])
+@permission_classes([EsRRHHoGerente])
+def metricas_proyectos_por_vencer(request):
+    return Response(_calc_proyectos_por_vencer())
+
+
+@api_view(['GET'])
+@permission_classes([EsRRHHoGerente])
+def metricas_resumen_general(request):
+    return Response(_calc_resumen_general())
+
+
+@api_view(['GET'])
+@permission_classes([EsRRHHoGerente])
+def metricas_tablero_completo(request):
+    """
+    Endpoint unificado del Tablero Ejecutivo: consolida las 7 métricas en 1 única petición HTTP.
+    """
+    return Response({
+        'resumen_general': _calc_resumen_general(),
+        'proyectos_por_estado': _calc_proyectos_estado(),
+        'tareas_por_programador': _calc_tareas_programador(),
+        'resumen_financiero': _calc_resumen_financiero(),
+        'proximas_reuniones': _calc_proximas_reuniones(),
+        'carga_trabajo': _calc_carga_trabajo(),
+        'proyectos_por_vencer': _calc_proyectos_por_vencer(),
+    })
 
 
 PUERTOS_SMTP_PERMITIDOS = {25, 465, 587, 2525}

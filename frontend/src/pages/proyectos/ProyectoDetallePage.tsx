@@ -1,11 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 import { proyectosApi } from '../../api/proyectos';
-import { personalApi } from '../../api/personal';
 import { tareasApi } from '../../api/tareas';
 import { reunionesApi } from '../../api/reuniones';
 import {
-  Proyecto, Tarea, Reunion, Financiacion, Personal,
   ESTADO_PROYECTO_COLORS, ESTADO_PROYECTO_LABELS, EstadoProyectoEnum,
   ESTADO_TAREA_LABELS, TipoServicio, TIPO_SERVICIO_LABELS
 } from '../../types';
@@ -36,12 +35,22 @@ export default function ProyectoDetallePage() {
   const isRRHH = user?.rol === RolPersonal.RRHH;
   const isManagerOrHR = isRRHH || user?.rol === RolPersonal.GERENTE;
 
-  const [proyecto, setProyecto] = useState<Proyecto | null>(null);
-  const [tareas, setTareas] = useState<Tarea[]>([]);
-  const [reuniones, setReuniones] = useState<Reunion[]>([]);
-  const [financiacion, setFinanciacion] = useState<Financiacion[]>([]);
-  const [personalList, setPersonalList] = useState<Personal[]>([]);
-  const [loading, setLoading] = useState(true);
+  const {
+    data: detalleData,
+    isLoading: loading,
+    refetch: refetchDetalle,
+  } = useQuery({
+    queryKey: ['proyecto-detalle', id, user?.id],
+    queryFn: () => proyectosApi.getDetalleCompleto(id!),
+    enabled: !!id,
+  });
+
+  const proyecto = detalleData?.proyecto ?? null;
+  const tareas = detalleData?.tareas ?? [];
+  const reuniones = detalleData?.reuniones ?? [];
+  const financiacion = detalleData?.financiacion ?? [];
+  const personalList = detalleData?.personal ?? [];
+  const kanbanData = detalleData?.kanban ?? null;
   const [activeTab, setActiveTab] = useState('kanban'); // kanban, tareas, equipo, reuniones, financiacion, historial
 
   // Modales
@@ -79,8 +88,8 @@ export default function ProyectoDetallePage() {
 
   const fetchProyecto = async () => {
     try {
-      const projRes = await proyectosApi.getById(id!);
-      setProyecto(projRes);
+      invalidateAppCaches(['proyectos', 'tareas', 'reuniones', 'financiacion', 'calendario']);
+      await refetchDetalle();
     } catch (error) {
       console.error('Error al recargar proyecto', error);
     }
@@ -90,8 +99,7 @@ export default function ProyectoDetallePage() {
     try {
       await tareasApi.completar(tareaId);
       invalidateAppCaches(['tareas', 'calendario', 'proyectos']);
-      const tRes = await client.get(`/tareas/?proyecto=${id}`);
-      setTareas(tRes.data.results || tRes.data || []);
+      await refetchDetalle();
       if (isManagerOrHR) {
         setMotivoPrompt('TAREA_ACTUALIZADA');
         setDetallePrompt('Se completó una tarea clave del proyecto.');
@@ -105,9 +113,8 @@ export default function ProyectoDetallePage() {
   const handleToggleReunion = async (reunionId: string) => {
     try {
       await reunionesApi.completar(reunionId);
-      invalidateAppCaches(['reuniones', 'calendario']);
-      const rRes = await client.get(`/reuniones/?proyecto=${id}`);
-      setReuniones(rRes.data.results || rRes.data || []);
+      invalidateAppCaches(['reuniones', 'calendario', 'proyectos']);
+      await refetchDetalle();
       if (isManagerOrHR) {
         setMotivoPrompt('REUNION_COMPLETADA');
         setDetallePrompt('Se marcó una reunión como finalizada. Puedes registrar o analizar su minuta.');
@@ -117,56 +124,6 @@ export default function ProyectoDetallePage() {
       alert(error.response?.data?.error || 'Error al actualizar la reunión');
     }
   };
-
-  useEffect(() => {
-    const fetchData = async () => {
-      try {
-        const projRes = await proyectosApi.getById(id!);
-        setProyecto(projRes);
-
-        // Cargar tareas del proyecto de manera segura
-        try {
-          const tRes = await client.get(`/tareas/?proyecto=${id}`);
-          setTareas(tRes.data.results || tRes.data || []);
-        } catch (e) {
-          console.error('Error al cargar tareas del proyecto', e);
-        }
-
-        // Cargar reuniones del proyecto de manera segura
-        try {
-          const rRes = await client.get(`/reuniones/?proyecto=${id}`);
-          setReuniones(rRes.data.results || rRes.data || []);
-        } catch (e) {
-          console.error('Error al cargar reuniones del proyecto', e);
-        }
-
-        // Financiación solo visible para Directivos y RRHH
-        if (isManagerOrHR) {
-          try {
-            const fRes = await client.get(`/financiacion/?proyecto=${id}`);
-            setFinanciacion(fRes.data.results || fRes.data || []);
-          } catch (e) {
-            console.error('Error al cargar financiación', e);
-          }
-        }
-
-        // Lista completa de personal requerida para asignación de equipo y creación de tareas
-        if (isManagerOrHR) {
-          try {
-            const pRes = await personalApi.getAll();
-            setPersonalList(pRes || []);
-          } catch (e) {
-            console.error('Error al cargar lista de personal', e);
-          }
-        }
-      } catch (error) {
-        console.error('Error fetching project data', error);
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchData();
-  }, [id, isRRHH, isManagerOrHR]);
 
   const abrirModalTarea = () => {
     setTareaTitulo('');
@@ -209,10 +166,7 @@ export default function ProyectoDetallePage() {
       });
 
       // Recargar datos del proyecto (el miembro se auto-agrega si no estaba en el equipo) y las tareas
-      invalidateAppCaches(['tareas', 'calendario', 'proyectos']);
       await fetchProyecto();
-      const tRes = await client.get(`/tareas/?proyecto=${id}`);
-      setTareas(tRes.data.results || tRes.data || []);
       setModalTareaOpen(false);
 
       if (isManagerOrHR) {
@@ -580,7 +534,12 @@ export default function ProyectoDetallePage() {
 
         {activeTab === 'kanban' && (
           <div className="p-4 bg-slate-50/50">
-            <ProyectoKanban proyectoId={id!} onActualizar={fetchProyecto} />
+            <ProyectoKanban
+              proyectoId={id!}
+              onActualizar={fetchProyecto}
+              initialBoard={kanbanData}
+              initialPersonalList={personalList}
+            />
           </div>
         )}
 

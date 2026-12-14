@@ -7,7 +7,7 @@ from .views import (
     metricas_proyectos_estado, metricas_tareas_programador,
     metricas_resumen_financiero, metricas_proximas_reuniones,
     metricas_carga_trabajo, metricas_proyectos_por_vencer,
-    metricas_resumen_general
+    metricas_resumen_general, metricas_tablero_completo,
 )
 
 router = DefaultRouter()
@@ -29,5 +29,6 @@ urlpatterns = [
     path('metricas/carga-trabajo/', metricas_carga_trabajo),
     path('metricas/proyectos-por-vencer/', metricas_proyectos_por_vencer),
     path('metricas/resumen-general/', metricas_resumen_general),
+    path('metricas/tablero-completo/', metricas_tablero_completo, name='metricas_tablero_completo'),
     path('', include(router.urls)),
 ]

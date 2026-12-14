@@ -4,13 +4,26 @@ import Card from '../ui/Card';
 import LoadingSpinner from '../ui/LoadingSpinner';
 import { Calendar, Video, MapPin, Phone } from 'lucide-react';
 
-const ProximasReunionesWidget: React.FC = () => {
-  const [data, setData] = useState<ProximaReunion[]>([]);
-  const [loading, setLoading] = useState(true);
+interface ProximasReunionesWidgetProps {
+  data?: ProximaReunion[];
+  loading?: boolean;
+}
+
+const ProximasReunionesWidget: React.FC<ProximasReunionesWidgetProps> = ({
+  data: externalData,
+  loading: externalLoading,
+}) => {
+  const isControlled = externalData !== undefined || externalLoading !== undefined;
+  const [internalData, setInternalData] = useState<ProximaReunion[]>([]);
+  const [internalLoading, setInternalLoading] = useState(!isControlled);
 
   useEffect(() => {
-    getProximasReuniones().then(setData).finally(() => setLoading(false));
-  }, []);
+    if (isControlled) return;
+    getProximasReuniones().then(setInternalData).finally(() => setInternalLoading(false));
+  }, [isControlled]);
+
+  const data = isControlled ? (externalData ?? []) : internalData;
+  const loading = isControlled ? Boolean(externalLoading) && externalData === undefined : internalLoading;
 
   if (loading) return <Card className="flex justify-center p-8 h-80"><LoadingSpinner /></Card>;
 

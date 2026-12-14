@@ -18,6 +18,8 @@ import {
 interface ProyectoKanbanProps {
   proyectoId: string;
   onActualizar?: () => void;
+  initialBoard?: KanbanBoardData | null;
+  initialPersonalList?: Personal[];
 }
 
 const COLOR_CLASSES: Record<string, { border: string; bg: string; text: string; headerBg: string }> = {
@@ -31,11 +33,16 @@ const COLOR_CLASSES: Record<string, { border: string; bg: string; text: string; 
   indigo: { border: 'border-indigo-300', bg: 'bg-indigo-50/50', text: 'text-indigo-800', headerBg: 'bg-indigo-200' },
 };
 
-export const ProyectoKanban: React.FC<ProyectoKanbanProps> = ({ proyectoId, onActualizar }) => {
+export const ProyectoKanban: React.FC<ProyectoKanbanProps> = ({
+  proyectoId,
+  onActualizar,
+  initialBoard,
+  initialPersonalList,
+}) => {
   const { user } = useAuth();
   const isManagerOrHR = user?.rol === RolPersonal.RRHH || user?.rol === RolPersonal.GERENTE;
-  const [board, setBoard] = useState<KanbanBoardData | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [board, setBoard] = useState<KanbanBoardData | null>(initialBoard ?? null);
+  const [loading, setLoading] = useState(initialBoard === undefined);
   const [error, setError] = useState<string | null>(null);
   const [mensaje, setMensaje] = useState<string | null>(null);
 
@@ -44,7 +51,7 @@ export const ProyectoKanban: React.FC<ProyectoKanbanProps> = ({ proyectoId, onAc
   const [filtroTexto, setFiltroTexto] = useState<string>('');
 
   // Modal para creación directa de tareas en Kanban
-  const [personalList, setPersonalList] = useState<Personal[]>([]);
+  const [personalList, setPersonalList] = useState<Personal[]>(initialPersonalList ?? []);
   const [modalTareaOpen, setModalTareaOpen] = useState(false);
   const [tareaTitulo, setTareaTitulo] = useState('');
   const [tareaDescripcion, setTareaDescripcion] = useState('');
@@ -57,15 +64,31 @@ export const ProyectoKanban: React.FC<ProyectoKanbanProps> = ({ proyectoId, onAc
   const [guardandoTarea, setGuardandoTarea] = useState(false);
 
   useEffect(() => {
-    cargarTablero();
-    if (isManagerOrHR) {
+    if (initialBoard !== undefined) {
+      setBoard(initialBoard);
+      setLoading(false);
+      setError(null);
+    }
+  }, [initialBoard]);
+
+  useEffect(() => {
+    if (initialPersonalList !== undefined) {
+      setPersonalList(initialPersonalList);
+    }
+  }, [initialPersonalList]);
+
+  useEffect(() => {
+    if (initialBoard === undefined) {
+      cargarTablero();
+    }
+    if (isManagerOrHR && initialPersonalList === undefined) {
       personalApi.getAll().then(data => setPersonalList(data || [])).catch(() => {});
     }
   }, [proyectoId, isManagerOrHR]);
 
   const cargarTablero = async () => {
     try {
-      setLoading(true);
+      if (!board) setLoading(true);
       setError(null);
       const data = await kanbanApi.getBoard(proyectoId);
       setBoard(data);

@@ -92,3 +92,18 @@ export const getProyectosPorVencer = async (): Promise<ProyectoPorVencer[]> => {
   const response = await api.get('/core/metricas/proyectos-por-vencer/');
   return response.data;
 };
+
+export interface TableroCompleto {
+  resumen_general: ResumenGeneral;
+  proyectos_por_estado: ProyectoPorEstado[];
+  tareas_por_programador: TareaPorProgramador[];
+  resumen_financiero: ResumenFinanciero[];
+  proximas_reuniones: ProximaReunion[];
+  carga_trabajo: CargaTrabajo[];
+  proyectos_por_vencer: ProyectoPorVencer[];
+}
+
+export const getTableroCompleto = async (): Promise<TableroCompleto> => {
+  const response = await api.get('/core/metricas/tablero-completo/');
+  return response.data;
+};

@@ -4,13 +4,26 @@ import Card from '../ui/Card';
 import LoadingSpinner from '../ui/LoadingSpinner';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
 
-const CargaTrabajoWidget: React.FC = () => {
-  const [data, setData] = useState<CargaTrabajo[]>([]);
-  const [loading, setLoading] = useState(true);
+interface CargaTrabajoWidgetProps {
+  data?: CargaTrabajo[];
+  loading?: boolean;
+}
+
+const CargaTrabajoWidget: React.FC<CargaTrabajoWidgetProps> = ({
+  data: externalData,
+  loading: externalLoading,
+}) => {
+  const isControlled = externalData !== undefined || externalLoading !== undefined;
+  const [internalData, setInternalData] = useState<CargaTrabajo[]>([]);
+  const [internalLoading, setInternalLoading] = useState(!isControlled);
 
   useEffect(() => {
-    getCargaTrabajo().then(setData).finally(() => setLoading(false));
-  }, []);
+    if (isControlled) return;
+    getCargaTrabajo().then(setInternalData).finally(() => setInternalLoading(false));
+  }, [isControlled]);
+
+  const data = isControlled ? (externalData ?? []) : internalData;
+  const loading = isControlled ? Boolean(externalLoading) && externalData === undefined : internalLoading;
 
   if (loading) return <Card className="flex justify-center p-8 h-80"><LoadingSpinner /></Card>;
 

@@ -7,21 +7,34 @@ import { ESTADO_PROYECTO_LABELS, EstadoProyectoEnum } from '../../types';
 
 // OPORTUNIDAD, TRABAJANDO, PAUSADO, SEGUIMIENTO, CONCRETADO, CAIDO
 const COLORS = {
-  'OPORTUNIDAD': '#3b82f6', // blue
-  'TRABAJANDO': '#22c55e', // green
-  'PAUSADO': '#eab308', // yellow
-  'SEGUIMIENTO': '#8b5cf6', // purple / violet
+  'TRABAJANDO': '#2563eb', // blue
+  'OPORTUNIDAD': '#eab308', // yellow
+  'SEGUIMIENTO': '#9333ea', // purple
   'CONCRETADO': '#10b981', // emerald
-  'CAIDO': '#ef4444', // red
+  'PAUSADO': '#f97316', // orange
+  'CAIDO': '#e11d48', // rose
 };
 
-const ProyectosPorEstadoWidget: React.FC = () => {
-  const [data, setData] = useState<ProyectoPorEstado[]>([]);
-  const [loading, setLoading] = useState(true);
+interface ProyectosPorEstadoWidgetProps {
+  data?: ProyectoPorEstado[];
+  loading?: boolean;
+}
+
+const ProyectosPorEstadoWidget: React.FC<ProyectosPorEstadoWidgetProps> = ({
+  data: externalData,
+  loading: externalLoading,
+}) => {
+  const isControlled = externalData !== undefined || externalLoading !== undefined;
+  const [internalData, setInternalData] = useState<ProyectoPorEstado[]>([]);
+  const [internalLoading, setInternalLoading] = useState(!isControlled);
 
   useEffect(() => {
-    getProyectosPorEstado().then(setData).finally(() => setLoading(false));
-  }, []);
+    if (isControlled) return;
+    getProyectosPorEstado().then(setInternalData).finally(() => setInternalLoading(false));
+  }, [isControlled]);
+
+  const data = isControlled ? (externalData ?? []) : internalData;
+  const loading = isControlled ? Boolean(externalLoading) && externalData === undefined : internalLoading;
 
   if (loading) return <Card className="flex justify-center p-8 h-80"><LoadingSpinner /></Card>;
 

@@ -31,17 +31,44 @@ def asegurar_columnas_kanban(proyecto):
         ('Completada', 'emerald', 4, 'COMPLETADA'),
     ]
 
-    for nombre, color, orden, estado in COLUMNAS_ESTANDAR:
-        col = proyecto.columnas_kanban.filter(nombre__iexact=nombre).first()
-        if not col and nombre == 'Por hacer':
-            col = proyecto.columnas_kanban.filter(nombre__iexact='Por Hacer').first()
+    existentes = list(proyecto.columnas_kanban.all())
+    nombres_estandar = {c[0] for c in COLUMNAS_ESTANDAR}
 
+    # Vía rápida: si las 5 columnas estándar ya están intactas y no hay sobrantes, salir sin escribir en BD
+    if (
+        len(existentes) == len(COLUMNAS_ESTANDAR)
+        and all(
+            any(
+                col.nombre == nombre
+                and col.color == color
+                and col.orden == orden
+                and col.estado_asociado == estado
+                for col in existentes
+            )
+            for nombre, color, orden, estado in COLUMNAS_ESTANDAR
+        )
+    ):
+        return
+
+    por_nombre_lower = {c.nombre.lower(): c for c in existentes}
+    for nombre, color, orden, estado in COLUMNAS_ESTANDAR:
+        col = por_nombre_lower.get(nombre.lower())
         if col:
-            col.nombre = nombre
-            col.color = color
-            col.orden = orden
-            col.estado_asociado = estado
-            col.save(update_fields=['nombre', 'color', 'orden', 'estado_asociado'])
+            cambios = []
+            if col.nombre != nombre:
+                col.nombre = nombre
+                cambios.append('nombre')
+            if col.color != color:
+                col.color = color
+                cambios.append('color')
+            if col.orden != orden:
+                col.orden = orden
+                cambios.append('orden')
+            if col.estado_asociado != estado:
+                col.estado_asociado = estado
+                cambios.append('estado_asociado')
+            if cambios:
+                col.save(update_fields=cambios)
         else:
             ColumnaKanban.objects.create(
                 proyecto=proyecto,
@@ -52,12 +79,15 @@ def asegurar_columnas_kanban(proyecto):
             )
 
     # Reasignar tarjetas de columnas no estándar si existieran y eliminarlas
-    nombres_estandar = [c[0] for c in COLUMNAS_ESTANDAR]
-    col_defecto = proyecto.columnas_kanban.filter(nombre='Por hacer').first() or proyecto.columnas_kanban.first()
-    columnas_sobrantes = proyecto.columnas_kanban.exclude(nombre__in=nombres_estandar)
-    for c in columnas_sobrantes:
-        c.tareas.all().update(columna_kanban=col_defecto)
-        c.delete()
+    sobrantes = [c for c in existentes if c.nombre not in nombres_estandar]
+    if sobrantes:
+        col_defecto = (
+            proyecto.columnas_kanban.filter(nombre='Por hacer').first()
+            or proyecto.columnas_kanban.first()
+        )
+        for c in sobrantes:
+            c.tareas.all().update(columna_kanban=col_defecto)
+            c.delete()
 
     # Asignar tareas sin columna a su correspondiente columna según estado
     tareas_sin_col = Tarea.objects.filter(proyecto=proyecto, columna_kanban__isnull=True)
@@ -127,7 +157,7 @@ class ProyectoViewSet(viewsets.ModelViewSet):
 
     def get_permissions(self):
         if self.action in [
-            'list', 'retrieve',
+            'list', 'retrieve', 'detalle_completo',
             'kanban', 'mover_tarjeta_kanban',
             'crear_columna_kanban', 'editar_columna_kanban',
             'eliminar_columna_kanban', 'reordenar_columnas_kanban',
@@ -311,37 +341,39 @@ class ProyectoViewSet(viewsets.ModelViewSet):
     # TABLERO KANBAN DRAG & DROP Y GESTIÓN DE COLUMNAS (POR EL LÍDER O GERENTE)
     # =========================================================================
 
-    @action(detail=True, methods=['get'])
-    def kanban(self, request, pk=None):
-        """
-        Retorna la estructura completa del tablero Kanban: columnas ordenadas y tareas agrupadas.
-        """
-        proyecto = self.get_object()
+    def _construir_tablero_kanban(self, proyecto, user, tareas_serializadas_por_col=None):
         asegurar_columnas_kanban(proyecto)
 
-        puede_editar = False
-        es_lider_o_admin = usuario_es_lider_o_admin(proyecto, request.user)
-        columnas = proyecto.columnas_kanban.all().order_by('orden', 'created_at')
-
-        columnas_data = []
-        personal = getattr(request.user, 'personal', None) if request.user and request.user.is_authenticated else None
+        es_lider_o_admin = usuario_es_lider_o_admin(proyecto, user)
+        personal = getattr(user, 'personal', None) if user and user.is_authenticated else None
         es_lider_proyecto = bool(
             personal and (
                 proyecto.lider_proyecto_id == personal.id or
-                proyecto.equipo_asignaciones.filter(personal=personal, es_lider=True).exists()
+                any(eq.personal_id == personal.id and eq.es_lider for eq in proyecto.equipo_asignaciones.all())
             )
         )
-        for col in columnas:
-            tareas_col = col.tareas.all().order_by('orden_en_columna', '-created_at')
+
+        columnas = list(proyecto.columnas_kanban.all().order_by('orden', 'created_at'))
+        if tareas_serializadas_por_col is None:
+            tareas_qs = Tarea.objects.select_related(
+                'proyecto__empresa', 'asignado_a', 'asignado_por', 'columna_kanban'
+            ).filter(proyecto=proyecto).order_by('orden_en_columna', '-created_at')
             if personal and personal.rol not in ['RRHH', 'GERENTE'] and not es_lider_o_admin:
-                tareas_col = tareas_col.filter(asignado_a=personal).exclude(estado='CANCELADA')
+                tareas_qs = tareas_qs.filter(asignado_a=personal).exclude(estado='CANCELADA')
+            tareas_serializadas_por_col = {}
+            for t in tareas_qs:
+                col_key = str(t.columna_kanban_id) if t.columna_kanban_id else ''
+                tareas_serializadas_por_col.setdefault(col_key, []).append(TareaSerializer(t).data)
+
+        columnas_data = []
+        for col in columnas:
             columnas_data.append({
                 'id': str(col.id),
                 'nombre': col.nombre,
                 'color': col.color,
                 'orden': col.orden,
                 'estado_asociado': col.estado_asociado,
-                'tareas': TareaSerializer(tareas_col, many=True).data
+                'tareas': tareas_serializadas_por_col.get(str(col.id), []),
             })
 
         lider_info = None
@@ -354,7 +386,7 @@ class ProyectoViewSet(viewsets.ModelViewSet):
             }
 
         equipo_map = {}
-        for eq in proyecto.equipo_asignaciones.select_related('personal').all():
+        for eq in proyecto.equipo_asignaciones.all():
             p = eq.personal
             if p and p.activo:
                 equipo_map[str(p.id)] = {
@@ -378,16 +410,96 @@ class ProyectoViewSet(viewsets.ModelViewSet):
                 'es_lider': True,
             }
 
-        return Response({
+        return {
             'proyecto_id': str(proyecto.id),
             'proyecto_nombre': proyecto.nombre,
             'lider_proyecto': lider_info,
-            'puede_editar_columnas': puede_editar,
+            'puede_editar_columnas': False,
             'puede_crear_tareas': es_lider_o_admin,
             'es_lider_proyecto': es_lider_proyecto,
             'equipo_proyecto': list(equipo_map.values()),
-            'columnas': columnas_data
+            'columnas': columnas_data,
+        }
+
+    @action(detail=True, methods=['get'], url_path='detalle-completo')
+    def detalle_completo(self, request, pk=None):
+        """
+        Endpoint unificado de alta velocidad para ProyectoDetallePage:
+        consolida en 1 única petición HTTP proyecto, tareas, reuniones, tablero Kanban,
+        y (exclusivamente para RRHH/Gerencia) financiación y nómina de personal activo.
+        """
+        from apps.reuniones.models import Reunion
+        from apps.reuniones.serializers import ReunionSerializer
+        from apps.financiacion.models import Financiacion
+        from apps.financiacion.serializers import FinanciacionSerializer
+        from apps.personal.models import Personal
+        from apps.personal.serializers import PersonalListSerializer
+
+        proyecto = self.get_object()
+        user = request.user
+        personal = getattr(user, 'personal', None) if user and user.is_authenticated else None
+        es_directivo = usuario_puede_ver_finanzas(user)
+        es_lider_o_admin = usuario_es_lider_o_admin(proyecto, user)
+
+        # 1. Tareas del proyecto (precargadas una sola vez para tabla + Kanban)
+        tareas_qs = Tarea.objects.select_related(
+            'proyecto__empresa', 'asignado_a', 'asignado_por', 'columna_kanban'
+        ).filter(proyecto=proyecto).order_by('orden_en_columna', '-created_at')
+        if personal and not es_directivo and not es_lider_o_admin:
+            tareas_qs = tareas_qs.filter(asignado_a=personal).exclude(estado='CANCELADA')
+
+        tareas_list = list(tareas_qs)
+        tareas_data = TareaSerializer(tareas_list, many=True).data
+
+        # Agrupar tareas ya serializadas por columna_kanban para Kanban sin consultas adicionales
+        tareas_por_col = {}
+        for t_obj, t_dict in zip(tareas_list, tareas_data):
+            col_key = str(t_obj.columna_kanban_id) if t_obj.columna_kanban_id else ''
+            tareas_por_col.setdefault(col_key, []).append(t_dict)
+
+        kanban_data = self._construir_tablero_kanban(proyecto, user, tareas_serializadas_por_col=tareas_por_col)
+
+        # 2. Reuniones del proyecto
+        reuniones_qs = Reunion.objects.select_related('proyecto__empresa', 'creado_por').prefetch_related(
+            'participantes_internos__personal', 'participantes_externos'
+        ).filter(eliminado=False, proyecto=proyecto).order_by('-fecha_hora_inicio')
+        if personal and not es_directivo:
+            reuniones_qs = reuniones_qs.filter(completada=False).filter(
+                Q(proyecto__equipo_asignaciones__personal=personal) |
+                Q(proyecto__lider_proyecto=personal) |
+                Q(participantes_internos__personal=personal) |
+                Q(creado_por=personal)
+            ).distinct()
+        reuniones_data = ReunionSerializer(reuniones_qs, many=True, context={'request': request}).data
+
+        # 3. Financiación y personal (estrictamente aislados a RRHH y GERENTE)
+        if es_directivo:
+            fin_qs = Financiacion.objects.select_related('proyecto', 'empresa').prefetch_related('cuotas').filter(
+                proyecto=proyecto
+            ).order_by('-created_at')
+            financiacion_data = FinanciacionSerializer(fin_qs, many=True, context={'request': request}).data
+            personal_qs = Personal.objects.select_related('user').order_by('-created_at')
+            personal_data = PersonalListSerializer(personal_qs, many=True, context={'request': request}).data
+        else:
+            financiacion_data = []
+            personal_data = []
+
+        return Response({
+            'proyecto': ProyectoSerializer(proyecto, context={'request': request}).data,
+            'tareas': tareas_data,
+            'reuniones': reuniones_data,
+            'financiacion': financiacion_data,
+            'personal': personal_data,
+            'kanban': kanban_data,
         })
+
+    @action(detail=True, methods=['get'])
+    def kanban(self, request, pk=None):
+        """
+        Retorna la estructura completa del tablero Kanban: columnas ordenadas y tareas agrupadas sin N+1.
+        """
+        proyecto = self.get_object()
+        return Response(self._construir_tablero_kanban(proyecto, request.user))
 
     @action(detail=True, methods=['post'], url_path='kanban/mover-tarjeta')
     def mover_tarjeta_kanban(self, request, pk=None):

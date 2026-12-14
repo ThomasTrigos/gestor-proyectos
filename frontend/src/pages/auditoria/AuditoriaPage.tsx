@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { getAuditoria, AuditoriaQueryParams, PaginatedAuditoria } from '../../api/auditoria';
+import { useQuery } from '@tanstack/react-query';
+import { getAuditoria, AuditoriaQueryParams } from '../../api/auditoria';
 import { seguridadApi } from '../../api/seguridad';
 import SeguridadPerimetralPanel from './SeguridadPerimetralPanel';
 import Card from '../../components/ui/Card';
@@ -57,11 +58,10 @@ const AuditoriaPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'auditoria' | 'seguridad'>(initialTab);
   const [activeBlocksCount, setActiveBlocksCount] = useState<number>(0);
 
-  const [data, setData] = useState<PaginatedAuditoria | null>(null);
-  const [loading, setLoading] = useState<boolean>(false);
-  const [error, setError] = useState<string | null>(null);
-  
   const [filters, setFilters] = useState<AuditoriaQueryParams>({
+    page: 1,
+  });
+  const [appliedFilters, setAppliedFilters] = useState<AuditoriaQueryParams>({
     page: 1,
   });
 
@@ -77,46 +77,46 @@ const AuditoriaPage: React.FC = () => {
     setSearchParams({ tab });
   };
 
-  const fetchData = async () => {
-    setLoading(true);
-    try {
-      const res = await getAuditoria(filters);
-      setData(res);
-      setError(null);
-    } catch (err: any) {
-      if (err?.response?.status === 404 || err?.message?.includes('404')) {
-        setError('El servicio de auditoría se encuentra inicializando su historial o aún no se han registrado eventos para su perfil.');
-      } else {
-        setError(err?.response?.data?.detail || err?.response?.data?.error || 'No se pudieron sincronizar los registros de auditoría en este momento.');
-      }
-    } finally {
-      setLoading(false);
+  const {
+    data,
+    isLoading: loading,
+    error: queryError,
+    refetch,
+  } = useQuery({
+    queryKey: ['auditoria', appliedFilters],
+    queryFn: () => getAuditoria(appliedFilters),
+    enabled: activeTab === 'auditoria',
+  });
+
+  const error = queryError
+    ? ((queryError as any)?.response?.status === 404 || (queryError as any)?.message?.includes('404')
+        ? 'El servicio de auditoría se encuentra inicializando su historial o aún no se han registrado eventos para su perfil.'
+        : (queryError as any)?.response?.data?.detail ||
+          (queryError as any)?.response?.data?.error ||
+          'No se pudieron sincronizar los registros de auditoría en este momento.')
+    : null;
+
+  const { data: bloqueosResumen } = useQuery({
+    queryKey: ['seguridad', 'bloqueos-count'],
+    queryFn: () => seguridadApi.getBloqueos({ estado: 'activos' }),
+  });
+
+  useEffect(() => {
+    if (bloqueosResumen?.resumen) {
+      setActiveBlocksCount(bloqueosResumen.resumen.activos_total);
     }
+  }, [bloqueosResumen]);
+
+  const fetchData = () => {
+    refetch();
   };
-
-  useEffect(() => {
-    seguridadApi
-      .getBloqueos({ estado: 'activos' })
-      .then((res) => {
-        if (res.resumen) {
-          setActiveBlocksCount(res.resumen.activos_total);
-        }
-      })
-      .catch(() => {});
-  }, []);
-
-  useEffect(() => {
-    if (activeTab === 'auditoria') {
-      fetchData();
-    }
-  }, [filters.page, activeTab]);
 
   const handleFilterChange = (key: keyof AuditoriaQueryParams, value: any) => {
     setFilters(prev => ({ ...prev, [key]: value, page: 1 }));
   };
 
   const handleSearch = () => {
-    fetchData();
+    setAppliedFilters({ ...filters, page: 1 });
   };
 
   const formatCampos = (campos: any) => {
@@ -314,7 +314,11 @@ const AuditoriaPage: React.FC = () => {
             <div className="flex justify-between items-center p-4 border-t border-gray-200">
               <Button 
                 disabled={!data?.previous}
-                onClick={() => setFilters(prev => ({ ...prev, page: (prev.page || 1) - 1 }))}
+                onClick={() => {
+                  const prevPage = Math.max(1, (filters.page || 1) - 1);
+                  setFilters(prev => ({ ...prev, page: prevPage }));
+                  setAppliedFilters(prev => ({ ...prev, page: prevPage }));
+                }}
                 variant="secondary"
               >
                 Anterior
@@ -322,7 +326,11 @@ const AuditoriaPage: React.FC = () => {
               <span className="text-sm text-gray-600">Página {filters.page}</span>
               <Button 
                 disabled={!data?.next}
-                onClick={() => setFilters(prev => ({ ...prev, page: (prev.page || 1) + 1 }))}
+                onClick={() => {
+                  const nextPage = (filters.page || 1) + 1;
+                  setFilters(prev => ({ ...prev, page: nextPage }));
+                  setAppliedFilters(prev => ({ ...prev, page: nextPage }));
+                }}
                 variant="secondary"
               >
                 Siguiente

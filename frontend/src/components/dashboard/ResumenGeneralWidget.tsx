@@ -3,13 +3,26 @@ import { getResumenGeneral, ResumenGeneral } from '../../api/metricas';
 import Card from '../ui/Card';
 import LoadingSpinner from '../ui/LoadingSpinner';
 
-const ResumenGeneralWidget: React.FC = () => {
-  const [data, setData] = useState<ResumenGeneral | null>(null);
-  const [loading, setLoading] = useState(true);
+interface ResumenGeneralWidgetProps {
+  data?: ResumenGeneral | null;
+  loading?: boolean;
+}
+
+const ResumenGeneralWidget: React.FC<ResumenGeneralWidgetProps> = ({
+  data: externalData,
+  loading: externalLoading,
+}) => {
+  const isControlled = externalData !== undefined || externalLoading !== undefined;
+  const [internalData, setInternalData] = useState<ResumenGeneral | null>(null);
+  const [internalLoading, setInternalLoading] = useState(!isControlled);
 
   useEffect(() => {
-    getResumenGeneral().then(setData).finally(() => setLoading(false));
-  }, []);
+    if (isControlled) return;
+    getResumenGeneral().then(setInternalData).finally(() => setInternalLoading(false));
+  }, [isControlled]);
+
+  const data = isControlled ? (externalData ?? null) : internalData;
+  const loading = isControlled ? Boolean(externalLoading) && externalData === undefined : internalLoading;
 
   if (loading) return <Card className="flex justify-center p-8"><LoadingSpinner /></Card>;
   if (!data) return null;

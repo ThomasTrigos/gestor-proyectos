@@ -17,6 +17,7 @@ import {
 import { useAuth } from '../../hooks/useAuth';
 import { getResults, formatDate } from '../../utils/formatters';
 import { Briefcase, Trash2, RotateCcw, AlertCircle, CheckCircle2, Layers, DollarSign } from 'lucide-react';
+import { EntidadesGrupoModal } from '../../components/common/EntidadesGrupoModal';
 
 const ESTADOS_PROYECTO_VISUAL = [
   {
@@ -77,6 +78,10 @@ export default function ProyectosListPage() {
 
   const [searchTerm, setSearchTerm] = useState('');
   const [filtroEstado, setFiltroEstado] = useState<string>('');
+  const [modalProyectosEstado, setModalProyectosEstado] = useState<{
+    titulo: string;
+    items: Proyecto[];
+  } | null>(null);
 
   const rawProyectos = getResults<Proyecto>(data);
 
@@ -244,16 +249,25 @@ export default function ProyectosListPage() {
           {/* Barra de Distribución Porcentual con 6 colores diferenciados */}
           {resumenEstados.total > 0 ? (
             <div className="space-y-3">
-              <div className="h-3 w-full bg-gray-100 rounded-full overflow-hidden flex shadow-inner">
+              <div className="h-3.5 w-full bg-gray-100 rounded-full overflow-hidden flex shadow-inner">
                 {ESTADOS_PROYECTO_VISUAL.map(item => {
                   const cant = resumenEstados.conteo[item.key] || 0;
                   if (cant <= 0) return null;
                   return (
-                    <div
+                    <button
+                      type="button"
                       key={item.key}
+                      onClick={() =>
+                        setModalProyectosEstado({
+                          titulo: `Proyectos en estado: ${item.label}`,
+                          items: rawProyectos.filter(
+                            p => (p.estado_actual?.estado || EstadoProyectoEnum.OPORTUNIDAD) === item.key
+                          ),
+                        })
+                      }
                       style={{ width: `${(cant / resumenEstados.total) * 100}%` }}
-                      className={`${item.barColor} h-full transition-all`}
-                      title={`${item.label}: ${cant}`}
+                      className={`${item.barColor} h-full transition-opacity hover:opacity-85 cursor-pointer`}
+                      title={`${item.label}: ${cant} proyecto(s) — Clic para ver en tabla`}
                     />
                   );
                 })}
@@ -516,6 +530,15 @@ export default function ProyectosListPage() {
           )}
         </Table>
       )}
+
+      <EntidadesGrupoModal
+        isOpen={!!modalProyectosEstado}
+        onClose={() => setModalProyectosEstado(null)}
+        tipo="proyecto"
+        titulo={modalProyectosEstado?.titulo || 'Proyectos'}
+        subtitulo="Selecciona un proyecto de la tabla para ver todas sus propiedades"
+        items={modalProyectosEstado?.items || []}
+      />
     </div>
   );
 }

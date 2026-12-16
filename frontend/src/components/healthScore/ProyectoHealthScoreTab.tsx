@@ -34,10 +34,12 @@ import {
   HealthScoreData,
   NivelRiesgo,
   NIVEL_RIESGO_LABELS,
-  ShapFactor
+  ShapFactor,
+  SnapshotHistoricoItem
 } from '../../types';
 import { ProyectoDia0Modal } from './ProyectoDia0Modal';
 import { SnapshotFormModal } from './SnapshotFormModal';
+import { EntidadesGrupoModal } from '../common/EntidadesGrupoModal';
 
 interface ProyectoHealthScoreTabProps {
   proyectoId: string;
@@ -57,6 +59,8 @@ export const ProyectoHealthScoreTab: React.FC<ProyectoHealthScoreTabProps> = ({
   // Modales
   const [showDia0Modal, setShowDia0Modal] = useState(false);
   const [showSnapshotModal, setShowSnapshotModal] = useState(false);
+  const [snapshotSeleccionadoId, setSnapshotSeleccionadoId] = useState<string | null>(null);
+  const [modalHistoricoOpen, setModalHistoricoOpen] = useState(false);
 
   const cargarDatos = async () => {
     try {
@@ -476,13 +480,27 @@ export const ProyectoHealthScoreTab: React.FC<ProyectoHealthScoreTabProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           {/* Gráfico 1: Salud en el tiempo */}
           <div className="bg-white border border-gray-100 rounded-2xl p-6 shadow-xs space-y-4">
-            <h3 className="text-sm font-bold text-gray-900 flex items-center gap-2">
-              <TrendingUp className="w-4 h-4 text-indigo-600" />
-              Evolución de la Salud del Proyecto
-            </h3>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-gray-900 flex items-center gap-2">
+                <TrendingUp className="w-4 h-4 text-indigo-600" />
+                Evolución de la Salud del Proyecto
+              </h3>
+              <span className="text-[11px] text-gray-400">Clic en un punto para ver cortes</span>
+            </div>
             <div className="h-64 w-full">
               <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={historico_grafico}>
+                <AreaChart
+                  data={historico_grafico}
+                  className="cursor-pointer"
+                  onClick={(state: any) => {
+                    const idx = state?.activeTooltipIndex;
+                    if (idx !== undefined && historico_grafico[idx]) {
+                      const snap: SnapshotHistoricoItem = historico_grafico[idx];
+                      setSnapshotSeleccionadoId(String(snap.corte ?? snap.numero_corte));
+                      setModalHistoricoOpen(true);
+                    }
+                  }}
+                >
                   <defs>
                     <linearGradient id="phsGradient" x1="0" y1="0" x2="0" y2="1">
                       <stop offset="5%" stopColor="#4f46e5" stopOpacity={0.25} />
@@ -516,13 +534,27 @@ export const ProyectoHealthScoreTab: React.FC<ProyectoHealthScoreTabProps> = ({
 
           {/* Gráfico 2: Recuperación y Demoras con Cliente */}
           <div className="bg-white border border-gray-100 rounded-2xl p-6 shadow-xs space-y-4">
-            <h3 className="text-sm font-bold text-gray-900 flex items-center gap-2">
-              <Activity className="w-4 h-4 text-indigo-600" />
-              Capacidad de Recuperación y Demoras del Cliente (%)
-            </h3>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-bold text-gray-900 flex items-center gap-2">
+                <Activity className="w-4 h-4 text-indigo-600" />
+                Capacidad de Recuperación y Demoras del Cliente (%)
+              </h3>
+              <span className="text-[11px] text-gray-400">Clic en un punto para ver cortes</span>
+            </div>
             <div className="h-64 w-full">
               <ResponsiveContainer width="100%" height="100%">
-                <LineChart data={historico_grafico}>
+                <LineChart
+                  data={historico_grafico}
+                  className="cursor-pointer"
+                  onClick={(state: any) => {
+                    const idx = state?.activeTooltipIndex;
+                    if (idx !== undefined && historico_grafico[idx]) {
+                      const snap: SnapshotHistoricoItem = historico_grafico[idx];
+                      setSnapshotSeleccionadoId(String(snap.corte ?? snap.numero_corte));
+                      setModalHistoricoOpen(true);
+                    }
+                  }}
+                >
                   <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
                   <XAxis dataKey="fecha" stroke="#94a3b8" fontSize={11} />
                   <YAxis stroke="#94a3b8" fontSize={11} />
@@ -577,6 +609,15 @@ export const ProyectoHealthScoreTab: React.FC<ProyectoHealthScoreTabProps> = ({
         proyectoId={proyectoId}
         proyectoNombre={proyectoNombre}
         onSuccess={cargarDatos}
+      />
+      <EntidadesGrupoModal
+        isOpen={modalHistoricoOpen}
+        onClose={() => setModalHistoricoOpen(false)}
+        tipo="snapshot"
+        titulo={`Histórico de Evaluaciones — ${proyectoNombre}`}
+        subtitulo="Selecciona un corte para ver sus indicadores y propiedades completas"
+        items={historico_grafico || []}
+        initialSelectedId={snapshotSeleccionadoId}
       />
     </div>
   );

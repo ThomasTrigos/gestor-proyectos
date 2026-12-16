@@ -602,31 +602,75 @@ export const GraficosTareasWidget: React.FC<GraficosTareasWidgetProps> = ({ tare
             </div>
           )}
 
-          {/* Tarjetas de Resumen KPI para el Intervalo */}
+          {/* Tarjetas de Resumen KPI para el Intervalo (Seleccionables) */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div className="bg-gray-50 p-3 rounded-xl border border-gray-200 text-center">
+            <button
+              type="button"
+              onClick={() =>
+                setGrupoSeleccionado({
+                  titulo: `Todas las Tareas del Intervalo (${intervaloLabel})`,
+                  subtitulo: 'Haz clic en una tarea para ver sus propiedades completas',
+                  tareas: tareasEnIntervalo,
+                })
+              }
+              className="bg-gray-50 hover:bg-gray-100 p-3 rounded-xl border border-gray-200 hover:border-indigo-300 text-center transition-all cursor-pointer"
+              title="Haz clic para ver todas las tareas evaluadas en el intervalo"
+            >
               <span className="text-[11px] font-semibold text-gray-500 block">Total en Intervalo</span>
               <span className="text-xl font-black text-gray-900">{kpis.total}</span>
-              <span className="text-[10px] text-gray-400 block mt-0.5">tareas evaluadas</span>
-            </div>
+              <span className="text-[10px] text-indigo-600 font-medium block mt-0.5">Ver tareas →</span>
+            </button>
 
-            <div className="bg-emerald-50/60 p-3 rounded-xl border border-emerald-200 text-center">
+            <button
+              type="button"
+              onClick={() =>
+                setGrupoSeleccionado({
+                  titulo: `Tareas Completadas a Tiempo (${intervaloLabel})`,
+                  subtitulo: 'Haz clic en una tarea para ver sus propiedades completas',
+                  tareas: tareasEnIntervalo.filter(t => getEstadoPlazo(t, hoyStr) === 'TERMINADA_A_TIEMPO'),
+                })
+              }
+              className="bg-emerald-50/60 hover:bg-emerald-100/70 p-3 rounded-xl border border-emerald-200 hover:border-emerald-400 text-center transition-all cursor-pointer"
+              title="Haz clic para ver las tareas completadas a tiempo"
+            >
               <span className="text-[11px] font-semibold text-emerald-700 block">Tasa a Tiempo</span>
               <span className="text-xl font-black text-emerald-800">{kpis.tasaCumplimiento}%</span>
-              <span className="text-[10px] text-emerald-600 block mt-0.5">{kpis.completadasATiempo} a tiempo</span>
-            </div>
+              <span className="text-[10px] text-emerald-700 font-medium block mt-0.5">{kpis.completadasATiempo} a tiempo →</span>
+            </button>
 
-            <div className="bg-amber-50/60 p-3 rounded-xl border border-amber-200 text-center">
+            <button
+              type="button"
+              onClick={() =>
+                setGrupoSeleccionado({
+                  titulo: `Tareas Completadas a Destiempo (${intervaloLabel})`,
+                  subtitulo: 'Haz clic en una tarea para ver sus propiedades completas',
+                  tareas: tareasEnIntervalo.filter(t => getEstadoPlazo(t, hoyStr) === 'TERMINADA_DESTIEMPO'),
+                })
+              }
+              className="bg-amber-50/60 hover:bg-amber-100/70 p-3 rounded-xl border border-amber-200 hover:border-amber-400 text-center transition-all cursor-pointer"
+              title="Haz clic para ver las tareas terminadas a destiempo"
+            >
               <span className="text-[11px] font-semibold text-amber-700 block">A Destiempo</span>
               <span className="text-xl font-black text-amber-800">{kpis.completadasDestiempo}</span>
-              <span className="text-[10px] text-amber-600 block mt-0.5">con retraso</span>
-            </div>
+              <span className="text-[10px] text-amber-700 font-medium block mt-0.5">con retraso →</span>
+            </button>
 
-            <div className="bg-rose-50/60 p-3 rounded-xl border border-rose-200 text-center">
+            <button
+              type="button"
+              onClick={() =>
+                setGrupoSeleccionado({
+                  titulo: `Tareas Atrasadas Actuales (${intervaloLabel})`,
+                  subtitulo: 'Haz clic en una tarea para ver sus propiedades completas',
+                  tareas: tareasEnIntervalo.filter(t => getEstadoPlazo(t, hoyStr) === 'ATRASADA'),
+                })
+              }
+              className="bg-rose-50/60 hover:bg-rose-100/70 p-3 rounded-xl border border-rose-200 hover:border-rose-400 text-center transition-all cursor-pointer"
+              title="Haz clic para ver la tabla de tareas atrasadas"
+            >
               <span className="text-[11px] font-semibold text-rose-700 block">Atrasadas Actuales</span>
               <span className="text-xl font-black text-rose-800">{kpis.atrasadas}</span>
-              <span className="text-[10px] text-rose-600 block mt-0.5">{kpis.tasaAtraso}% del intervalo</span>
-            </div>
+              <span className="text-[10px] text-rose-700 font-medium block mt-0.5">{kpis.tasaAtraso}% del intervalo →</span>
+            </button>
           </div>
 
           <div className="flex items-center justify-between text-[11px] text-indigo-700 bg-indigo-50/70 border border-indigo-100 rounded-lg px-3 py-1.5">
